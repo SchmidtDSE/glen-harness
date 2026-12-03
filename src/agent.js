@@ -15,7 +15,7 @@
  * developed before it moved here, unless another repo is named.
  */
 
-import { isFailedToolResult } from './tool-registry.js';
+import { isFailedToolResult, METADATA_TOOLS } from './tool-registry.js';
 
 // The pinned ref the harness was loaded from lives in the module URL itself
 // (…/glen-harness@v0.1.0/src/agent.js), so it identifies the exact build with
@@ -77,6 +77,13 @@ const harnessPrompt = (content) => {
     HARNESS_PROMPTS.add(m);
     return m;
 };
+
+// The most characters of one tool result the model sees in the turn that made
+// it. A schema is bounded by its collection and is what the model writes SQL
+// from, so metadata tools (METADATA_TOOLS) get a higher cap than query results
+// (glen-harness#42).
+const TOOL_RESULT_CAP = 16000;
+const METADATA_RESULT_CAP = 64000;
 
 // A finished turn is kept as history in a shorter form, once, when it ends
 // (glen-harness#21): its tool calls with their arguments, each result cut to
@@ -461,12 +468,13 @@ export class Agent {
                     // Track SQL queries
                     if (execResult.sqlQuery) sqlQueries.push(execResult.sqlQuery);
 
-                    // Add to conversation — cap to prevent SQL results from consuming
-                    // the remaining context budget mid-turn. 16K fits current STAC
-                    // schema-discovery payloads (~8–10 KB at largest) with headroom.
-                    const TOOL_RESULT_CAP = 16000;
-                    const resultContent = execResult.result?.length > TOOL_RESULT_CAP
-                        ? execResult.result.substring(0, TOOL_RESULT_CAP) + '\n... (truncated)'
+                    // Add to conversation, capped so a large query result cannot
+                    // use up the context mid-turn. Metadata results get a higher
+                    // cap: the model writes SQL from the schema (#42).
+                    const cap = METADATA_TOOLS.includes(tc.function.name)
+                        ? METADATA_RESULT_CAP : TOOL_RESULT_CAP;
+                    const resultContent = execResult.result?.length > cap
+                        ? execResult.result.substring(0, cap) + '\n... (truncated)'
                         : execResult.result;
                     turnMessages.push({
                         role: 'tool',

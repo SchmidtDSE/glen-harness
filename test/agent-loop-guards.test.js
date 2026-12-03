@@ -254,3 +254,25 @@ describe('final answer that announces a check it never ran (glen-harness#26)', (
         expect(result.response).toBe('Let me verify that again.');
     });
 });
+
+describe('tool-result cap (glen-harness#42)', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    const resultSent = async (name) => {
+        const big = 'x'.repeat(30000);
+        const sent = mockLLM(call('c1', name, { dataset_id: 'gye-parcels' }), text('done'));
+        await makeAgent(async () => ({ success: true, result: big })).processMessage('q');
+        return sent[1].messages.at(-1).content;
+    };
+
+    it('passes a 30,000-character schema whole', async () => {
+        expect(await resultSent('get_schema')).toHaveLength(30000);
+    });
+
+    it('still cuts a 30,000-character query result at 16,000', async () => {
+        const content = await resultSent('query');
+        expect(content.startsWith('x'.repeat(16000))).toBe(true);
+        expect(content).toMatch(/\.\.\. \(truncated\)$/);
+        expect(content.length).toBeLessThan(16100);
+    });
+});

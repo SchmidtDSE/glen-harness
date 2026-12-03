@@ -17,6 +17,7 @@
 // a bare specifier would need an importmap pointing at a third-party ESM host —
 // and a static import of an unreachable host white-screens the whole app (#343).
 import { Client, StreamableHTTPClientTransport } from './vendor/mcp-sdk.js';
+import { METADATA_TOOLS } from './tool-registry.js';
 
 // A visitor's MCP token (glen#442); re-exported for hosts that connect here.
 export { STORAGE_KEY_MCP_TOKEN, userTokenApplies, withUserToken, isMcpAuthError, loadMcpToken } from './mcp-token.js';
@@ -27,7 +28,7 @@ export { STORAGE_KEY_MCP_TOKEN, userTokenApplies, withUserToken, isMcpAuthError,
 // tool with the `toolTimeoutsMs` option.
 export const DEFAULT_TOOL_TIMEOUT_MS = 600000;
 export const METADATA_TOOL_TIMEOUT_MS = 30000;
-export const METADATA_TOOLS = ['get_schema', 'get_stac_details', 'get_collection', 'browse_stac_catalog'];
+export { METADATA_TOOLS };
 
 // The SDK's request-timeout error (`McpError`, code -32001, "Request timed out").
 const isTimeoutError = (error) =>
@@ -50,7 +51,7 @@ export class MCPClient {
     constructor(serverUrl, headers = {}, options = {}) {
         this.serverUrl = serverUrl;
         this.headers = headers;
-        this.clientInfo = options.clientInfo ?? { name: 'glen-harness', version: '0.11.0' };
+        this.clientInfo = options.clientInfo ?? { name: 'glen-harness', version: '0.11.1' };
         this.transportFactory = options.transport ?? null;
         this.toolTimeoutsMs = {
             ...Object.fromEntries(METADATA_TOOLS.map(n => [n, METADATA_TOOL_TIMEOUT_MS])),
