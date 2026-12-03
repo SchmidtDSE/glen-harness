@@ -29,6 +29,10 @@
  * Local: `render_chart` and `filter_by_query` take `sql`; a local `query` is
  * not SQL.
  */
+// The MCP tools that return dataset metadata rather than query rows. The MCP
+// client gives them a short timeout and the agent a higher result cap.
+export const METADATA_TOOLS = ['get_schema', 'get_stac_details', 'get_collection', 'browse_stac_catalog'];
+
 export const REMOTE_SQL_ARGS = ['sql_query', 'sql', 'query'];
 export const LOCAL_SQL_ARGS = ['sql'];
 
