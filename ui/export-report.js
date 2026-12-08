@@ -532,10 +532,25 @@ export function withChartQueries(record, lookup) {
     };
 }
 
+/**
+ * Whether a turn is one the host app wrote, not a question to the agent: a
+ * section of the app's own report (an app's subject and its cards), with
+ * `origin: 'app'`. It has a `prompt` (its heading) and `steps` (the queries
+ * it ran, as the agent's are recorded) like any turn, and may add `intro`
+ * and `figure`, HTML the host built and escaped. Its text is the app's, so
+ * nothing in the report credits it to a model.
+ *
+ * @param {object} turn
+ * @returns {boolean}
+ */
+export function isAppTurn(turn) {
+    return turn?.origin === 'app';
+}
+
 /** The distinct models a session used, in order of first use. */
 export function sessionModels(record) {
     const seen = new Map();
-    for (const t of record?.turns || []) {
+    for (const t of (record?.turns || []).filter(t => !isAppTurn(t))) {
         if (t.model?.id && !seen.has(t.model.id)) seen.set(t.model.id, t.model);
     }
     return [...seen.values()];
@@ -660,8 +675,20 @@ function tocLabel(prompt, max = 64) {
     return p.length > max ? p.slice(0, max - 1).trimEnd() + '…' : p;
 }
 
+/** One section of the app's own report: heading, intro, figure, then its queries. */
+function appSectionHtml(turn, i, renderMd, figures) {
+    const chunks = (turn.steps || []).filter(s => classifyStep(s) === 'chunk').map(s => chunkHtml(s, renderMd, figures));
+    return `<section class="report-section report-app-section" id="q-${i + 1}">
+<h2><span class="q-num">${i + 1}.</span> ${escapeHtmlText(turn.prompt || '')}</h2>
+${turn.intro ? `<div class="report-intro">${turn.intro}</div>` : ''}
+${turn.figure ? `<div class="report-app-figure">${turn.figure}</div>` : ''}
+${chunks.join('\n')}
+</section>`;
+}
+
 /** One report section: the question, its chunks in order, then the answer. */
 function sectionHtml(turn, i, renderMd, multiModel, figures) {
+    if (isAppTurn(turn)) return appSectionHtml(turn, i, renderMd, figures);
     const steps = turn.steps || [];
     const consulted = [];
     let failed = 0;
@@ -713,11 +740,11 @@ function stepTiming(s) {
 
 /** The appendix: every call, unedited, collapsed per question. */
 function sessionLogHtml(record) {
-    const turns = (record.turns || []).filter(t => (t.steps || []).length);
+    const turns = (record.turns || []).filter(t => !isAppTurn(t) && (t.steps || []).length);
     if (!turns.length) return '';
     const items = (record.turns || []).map((t, i) => {
         const steps = t.steps || [];
-        if (!steps.length) return '';
+        if (!steps.length || isAppTurn(t)) return '';
         const logNotes = (t.notes || []).map(n =>
             `<p class="log-note">${escapeHtmlText(n.role)}: ${escapeHtmlText(scrubCredentials(n.text))}</p>`).join('\n');
         const calls = steps.map(s => {
@@ -974,20 +1001,37 @@ function plainDisclosure(record, opts, answersHere = false) {
     const models = sessionModels(record).map(m => m.id);
     const using = models.length ? ` using ${models.join(', ')}` : '';
     const version = opts.version ? ` ${opts.version}` : '';
+    const { app, agent } = turnKinds(record);
     return [
         `Generated with GLEN${version} (${opts.projectUrl || GLEN_PROJECT_URL})${using}.`,
-        'The queries are exactly what the agent ran; the questions are the user\'s words.',
-        `${answersHere ? 'The answers between the code' : 'Answers in the report'} were written by the model - ` +
-            'check them against the code and its output.',
+        ...(app ? [`${agent ? 'The first ' + (app === 1 ? 'section is' : `${app} sections are`) + ' the app\'s own report' : 'This is the app\'s own report'}: the queries are exactly what the app ran.`] : []),
+        ...(agent ? [
+            `The ${app ? 'other ' : ''}queries are exactly what the agent ran; the questions are the user's words.`,
+            `${answersHere ? 'The answers between the code' : 'Answers in the report'} were written by the model - ` +
+                'check them against the code and its output.',
+        ] : []),
         SPEED_NOTE,
     ];
+}
+
+/** How many of a record's turns are the app's own sections, and how many questions to the agent. */
+function turnKinds(record) {
+    const turns = (record?.turns || []).filter(t => t.prompt != null);
+    const app = turns.filter(isAppTurn).length;
+    return { app, agent: turns.length - app };
+}
+
+/** What the document is: the app's report, an analysis session, or both. */
+function documentKind(record) {
+    const { app, agent } = turnKinds(record);
+    return app && agent ? 'report and analysis session' : app ? 'report' : 'analysis session';
 }
 
 /** Title line, dated by the session as the report's subtitle is. */
 function scriptTitle(record, opts) {
     const dates = [...new Set((record?.turns || []).map(t => formatDate(t.startedAt)).filter(Boolean))];
     const date = dates.length ? dates.join(' - ') : formatDate((opts.exportedAt || new Date()).toISOString());
-    return `${opts.appTitle || 'GLEN'} - analysis session${date ? ', ' + date : ''}`;
+    return `${opts.appTitle || 'GLEN'} - ${documentKind(record)}${date ? ', ' + date : ''}`;
 }
 
 /**
@@ -1183,6 +1227,7 @@ const EXPORT_DOWNLOAD_SCRIPT = `<script>
  * @param {string} [opts.basename] - filename stem for the .R / .py / .qmd / .ipynb downloads
  * @param {object[]} [opts.datasets] - the datasets used, from {@link sessionDatasets}
  * @param {(md: string) => string} [opts.renderMarkdown]
+ * @param {string} [opts.extraCss] - the host's styles for its own figures (an app turn's `figure`)
  * @returns {string} a complete HTML document
  */
 export function buildReportHtml(record, opts = {}) {
@@ -1200,9 +1245,19 @@ export function buildReportHtml(record, opts = {}) {
     const dates = [...new Set(turns.map(t => formatDate(t.startedAt)).filter(Boolean))];
     const sessionDate = dates.length ? dates.join(' – ') : formatDate(exportedAt.toISOString());
     const modelsText = models.length ? models.map(modelName).join(', ') : modelName(null);
+    const attr = (s) => escapeHtmlText(s);
+    const kinds = turnKinds({ turns });
+    const kindTitle = documentKind({ turns }).replace(/^./, c => c.toUpperCase());
+    const appPart = kinds.app === 1 ? 'The first section is the app\'s own report' : `The first ${kinds.app} sections are the app's own report`;
+    const disclosure = !kinds.agent
+        ? `Outputs generated with <a href="${attr(projectUrl)}">GLEN</a> on ${escapeHtmlText(sessionDate)}.
+    This is the app's own report: the code below is exactly what the app ran, and the figures are what it showed.`
+        : `Outputs generated with <a href="${attr(projectUrl)}">GLEN</a> using ${modelsText} on ${escapeHtmlText(sessionDate)}.${kinds.app ? `
+    ${appPart}: its code is exactly what the app ran, and its figures are what the app showed.` : ''}
+    The code ${kinds.app ? 'in the questions after it' : 'below'} is exactly what the agent ran; the text around it was written by the model —
+    check it against the code and its output.`;
     const version = opts.version
         ? `GLEN <code>${escapeHtmlText(opts.version)}</code>` : 'a development build of GLEN';
-    const attr = (s) => escapeHtmlText(s);
 
     const setupChunks = CODE_LANGUAGES.map(l =>
         `<pre class="code-variant" data-lang="${l.id}"><code class="language-${l.id}">` +
@@ -1229,7 +1284,7 @@ export function buildReportHtml(record, opts = {}) {
         ? `<nav class="report-toc" aria-label="Contents"><p class="report-rail-title">Contents</p><ol>` +
           turns.map((t, i) => `<li><a href="#q-${i + 1}">${escapeHtmlText(tocLabel(t.prompt))}</a></li>`).join('') +
           (opts.datasets?.length ? `<li class="report-toc-log"><a href="#data-sources">Data sources</a></li>` : '') +
-          (turns.some(t => (t.steps || []).length) ? `<li class="report-toc-log"><a href="#session-log">Session log</a></li>` : '') +
+          (turns.some(t => !isAppTurn(t) && (t.steps || []).length) ? `<li class="report-toc-log"><a href="#session-log">Session log</a></li>` : '') +
           `</ol></nav>`
         : '';
 
@@ -1261,17 +1316,15 @@ export function buildReportHtml(record, opts = {}) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="generator" content="GLEN${opts.version ? ' ' + attr(opts.version) : ''}">
 <title>${escapeHtmlText(opts.title || appTitle)}</title>
-<style>${REPORT_CSS}</style>
+<style>${REPORT_CSS}${opts.extraCss ? '\n' + String(opts.extraCss).replace(/<\/style/gi, '<\\/style') : ''}</style>
 ${mapEmbed.headTags}
 </head>
 <body data-code-lang="${attr(codeLang)}" data-print="full">
 <header class="report-header">
   <h1 class="report-title">${escapeHtmlText(appTitle)}</h1>
-  <p class="report-subtitle">Analysis session · ${escapeHtmlText(sessionDate)}</p>
+  <p class="report-subtitle">${escapeHtmlText(kindTitle)} · ${escapeHtmlText(sessionDate)}</p>
   <aside class="report-disclosure">
-    Outputs generated with <a href="${attr(projectUrl)}">GLEN</a> using ${modelsText} on ${escapeHtmlText(sessionDate)}.
-    The code below is exactly what the agent ran; the text around it was written by the model —
-    check it against the code and its output.
+    ${disclosure}
     <span class="report-disclosure-speed">GLEN apps run these queries on
     <a href="${attr(projectUrl)}">high-speed servers</a> next to the data.
     Re-run on a personal computer, large queries may take much longer.</span>
@@ -1416,6 +1469,10 @@ pre.chunk-output { padding: 0.5rem 1rem; border: 1px solid var(--rule); border-r
 .report-setup { margin: 0 0 1.5rem; }
 .report-setup-note { color: var(--muted); font-size: 0.85rem; margin: 0.35rem 0 0; }
 
+.report-intro { margin: 0.5rem 0 0; }
+.report-app-figure { margin: 0.75rem 0 0; }
+.report-app-figure svg { max-width: 100%; height: auto; }
+
 /* The map, as the report's figure. */
 .export-map-section { margin: 0 0 1.5rem; }
 .export-map-title { font-size: 1rem; font-weight: 600; margin: 0 0 0.5rem; }
@@ -1493,3 +1550,108 @@ body[data-view="map"] .export-map { height: 100vh; border: 0; border-radius: 0; 
   body[data-print="report"] .report-appendix { display: none !important; }
 }
 `;
+
+/* ------------------------------------------------------------------ */
+/*  The export, assembled from what a host has                         */
+/* ------------------------------------------------------------------ */
+
+const pad2 = (n) => String(n).padStart(2, '0');
+
+/**
+ * Build the exported document for a record, gathering what it points at
+ * from the host: the final map, each chart's figure and its query at the
+ * settings shown, and the datasets read or mapped. Each is guarded, so a
+ * failure costs that part, not the export. ChatUI#exportHtml calls this, and
+ * so can a host with no chat, for a record of only its own sections
+ * ({@link isAppTurn}).
+ *
+ * @param {{turns: object[]}} record
+ * @param {object} [host]
+ * @param {object} [host.config] - the app's config, for its `export` block
+ * @param {object} [host.exportConfig] - that block already resolved (resolveExportConfig)
+ * @param {object} [host.mapManager] - getExportState(), and `layers` for the datasets on the map
+ * @param {object} [host.chartRenderer] - exportFigure(id) and exportQuery(id)
+ * @param {{getAll: Function}} [host.catalog] - the datasets, for their citations
+ * @param {string} [host.appTitle]
+ * @param {string} [host.appUrl]
+ * @param {string|null} [host.version] - the host app's build
+ * @param {string} [host.extraCss] - styles for the host's figures
+ * @param {Date} [host.exportedAt]
+ * @returns {{html: string, filename: string}}
+ */
+export function buildExport(record, host = {}) {
+    const exportCfg = host.exportConfig || resolveExportConfig(host.config || {});
+    const exportedAt = host.exportedAt || new Date();
+    const appTitle = host.appTitle || 'GLEN';
+    const stamp = `${exportedAt.getFullYear()}-${pad2(exportedAt.getMonth() + 1)}-${pad2(exportedAt.getDate())}`;
+    const kind = documentKind(record);
+    const filename = `glen-${kind === 'report' ? 'report' : 'session'}-${stamp}-${pad2(exportedAt.getHours())}${pad2(exportedAt.getMinutes())}.html`;
+
+    let mapState = null;
+    try {
+        mapState = host.mapManager?.getExportState?.() ?? null;
+    } catch (err) {
+        console.warn('[export] map capture failed:', err);
+    }
+
+    const withQueries = withChartQueries(record, (id) => {
+        try { return host.chartRenderer?.exportQuery?.(id) ?? null; } catch { return null; }
+    });
+    const figures = new Map();
+    for (const turn of withQueries.turns) {
+        for (const step of turn.steps || []) {
+            const id = chartIdOf(step);
+            if (!id || figures.has(id)) continue;
+            try {
+                const svg = host.chartRenderer?.exportFigure?.(id);
+                if (svg) figures.set(id, svg);
+            } catch (err) {
+                console.warn('[export] chart capture failed:', err);
+            }
+        }
+    }
+
+    let datasets = [];
+    try {
+        const entries = host.catalog?.getAll?.() || [];
+        const onMap = [...(host.mapManager?.layers?.values?.() || [])]
+            .filter(l => l.visible && l.datasetId).map(l => l.datasetId);
+        datasets = sessionDatasets(withQueries, entries, onMap);
+    } catch (err) {
+        console.warn('[export] data-source capture failed:', err);
+    }
+
+    const html = buildReportHtml(withQueries, {
+        figures,
+        title: `${appTitle} — ${kind}, ${stamp}`,
+        appTitle,
+        appUrl: host.appUrl || '',
+        exportedAt,
+        s3Endpoint: exportCfg.s3Endpoint,
+        codeLanguage: exportCfg.codeLanguage,
+        projectUrl: exportCfg.projectUrl,
+        version: host.version ?? libraryVersion(),
+        mapEmbed: buildMapEmbedHtml(mapState, { filename }),
+        basename: filename.replace(/\.html$/, ''),
+        datasets,
+        extraCss: host.extraCss,
+    });
+    return { html, filename };
+}
+
+/**
+ * Offer a document as a download.
+ * @param {string} html
+ * @param {string} filename
+ * @param {Document} [doc]
+ */
+export function downloadHtml(html, filename, doc = document) {
+    const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+    const a = doc.createElement('a');
+    a.href = url;
+    a.download = filename;
+    doc.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+}
