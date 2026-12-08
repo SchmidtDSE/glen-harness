@@ -1284,7 +1284,7 @@ export function buildReportHtml(record, opts = {}) {
         ? `<nav class="report-toc" aria-label="Contents"><p class="report-rail-title">Contents</p><ol>` +
           turns.map((t, i) => `<li><a href="#q-${i + 1}">${escapeHtmlText(tocLabel(t.prompt))}</a></li>`).join('') +
           (opts.datasets?.length ? `<li class="report-toc-log"><a href="#data-sources">Data sources</a></li>` : '') +
-          (turns.some(t => (t.steps || []).length) ? `<li class="report-toc-log"><a href="#session-log">Session log</a></li>` : '') +
+          (turns.some(t => !isAppTurn(t) && (t.steps || []).length) ? `<li class="report-toc-log"><a href="#session-log">Session log</a></li>` : '') +
           `</ol></nav>`
         : '';
 

@@ -629,7 +629,7 @@ describe('the app\'s own sections', () => {
     });
 
     it('renders its heading, intro, figure and queries, and credits no model', () => {
-        const { doc } = report([appTurn()]);
+        const { doc } = report([appTurn(), appTurn({ prompt: 'Sargasso Sea: Pressures' })]);
         const sec = doc.querySelector('#q-1');
         expect(sec.classList.contains('report-app-section')).toBe(true);
         expect(sec.querySelector('h2').textContent).toBe('1. Sargasso Sea: Protection');
@@ -642,6 +642,7 @@ describe('the app\'s own sections', () => {
         expect(disclosure).toMatch(/the app's own report/);
         expect(disclosure).not.toMatch(/model|unrecorded/);
         expect(doc.getElementById('session-log')).toBe(null);
+        expect(doc.querySelector('.report-toc a[href="#session-log"]')).toBe(null);
     });
 
     it('puts them before the questions, and says which is which', () => {
