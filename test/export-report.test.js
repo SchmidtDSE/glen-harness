@@ -4,7 +4,7 @@ import {
     buildReportHtml, classifyStep, stepSql, isFailedStep, libraryVersion,
     sessionModels, chartIdOf, GLEN_PROJECT_URL,
     sessionQueries, buildScript, buildQmd, buildIpynb, buildSessionFiles, wrapQuery, SPEED_NOTE,
-    datasetCitation, sessionDatasets, withChartQueries,
+    datasetCitation, sessionDatasets, withChartQueries, isAppTurn, buildExport,
 } from '../ui/export-report.js';
 import { ChatUI, resolveExportConfig } from '../ui/chat-ui.js';
 
@@ -614,5 +614,110 @@ describe('data sources', () => {
             expect(f.text).toContain('https://stac.example/carbon.json');
         }
         expect(buildScript(record, 'r', { datasets })).toContain('# ---- Data sources ----');
+    });
+});
+
+
+/** A host app's own sections, ahead of the questions (glen v5's report). */
+describe('the app\'s own sections', () => {
+    const appTurn = (over) => ({
+        origin: 'app', prompt: 'Sargasso Sea: Protection', startedAt: '2026-10-01T19:30:00Z',
+        intro: '<p class="blurb">How much is under existing measures.</p>',
+        figure: '<div class="report-numbers"><span class="report-number">42</span></div>',
+        steps: [query("SELECT * FROM (SELECT * FROM read_parquet('s3://public-x/hex/h0=*/data_0.parquet')) WHERE id = 'WC_13'")],
+        ...over,
+    });
+
+    it('renders its heading, intro, figure and queries, and credits no model', () => {
+        const { doc } = report([appTurn()]);
+        const sec = doc.querySelector('#q-1');
+        expect(sec.classList.contains('report-app-section')).toBe(true);
+        expect(sec.querySelector('h2').textContent).toBe('1. Sargasso Sea: Protection');
+        expect(sec.querySelector('.report-intro .blurb').textContent).toBe('How much is under existing measures.');
+        expect(sec.querySelector('.report-app-figure .report-number').textContent).toBe('42');
+        expect(sec.querySelectorAll('.chunk').length).toBe(1);
+        expect(sec.querySelector('.chunk-output')).not.toBe(null);
+        expect(doc.querySelector('.report-subtitle').textContent).toMatch(/^Report · /);
+        const disclosure = doc.querySelector('.report-disclosure').textContent;
+        expect(disclosure).toMatch(/the app's own report/);
+        expect(disclosure).not.toMatch(/model|unrecorded/);
+        expect(doc.getElementById('session-log')).toBe(null);
+    });
+
+    it('puts them before the questions, and says which is which', () => {
+        const { doc } = report([appTurn(), turn({ prompt: 'Which EBSA is most fished?', steps: [query()] })]);
+        expect([...doc.querySelectorAll('main .report-section h2')].map(h => h.textContent))
+            .toEqual(['1. Sargasso Sea: Protection', '2. Which EBSA is most fished?']);
+        expect(doc.querySelector('.report-subtitle').textContent).toMatch(/^Report and analysis session/);
+        const disclosure = doc.querySelector('.report-disclosure').textContent.replace(/\s+/g, ' ');
+        expect(disclosure).toContain("The first section is the app's own report");
+        expect(disclosure).toContain('GLM-5.2');
+        expect(disclosure).toContain('the text around it was written by the model');
+        // the log lists the agent's calls, not the app's
+        expect([...doc.querySelectorAll('.log-turn summary')].map(s => s.textContent)).toEqual(['2. Which EBSA is most fished? — 1 call']);
+        expect(sessionModels({ turns: [appTurn({ model: { id: 'x' } }), turn()] }).map(m => m.id)).toEqual(['z-ai/glm-5.2']);
+        expect(isAppTurn(appTurn())).toBe(true);
+        expect(isAppTurn(turn())).toBe(false);
+    });
+
+    it('carries its queries into the scripts and notebooks, said to be the app\'s', () => {
+        const r = buildScript({ turns: [appTurn()] }, 'r', {});
+        expect(r).toMatch(/^# .* - report,/);
+        expect(r).toContain("This is the app's own report: the queries are exactly what the app ran.");
+        expect(r).not.toMatch(/written by the model/);
+        expect(r).toContain('# ---- 1. Sargasso Sea: Protection ----');
+        expect(r).toContain("WHERE id = 'WC_13'");
+        const mixed = buildQmd({ turns: [appTurn(), turn({ steps: [query()] })] }, {});
+        expect(mixed).toContain("The first section is the app's own report");
+        expect(mixed).toContain('The other queries are exactly what the agent ran');
+    });
+
+    it('cites the datasets its queries read', () => {
+        const entries = [{ id: 'x', _rawStac: { id: 'x', title: 'X data', assets: { p: { href: 's3://public-x/hex/', type: 'application/vnd.apache.parquet' } } } }];
+        expect(sessionDatasets({ turns: [appTurn()] }, entries).map(d => d.title)).toEqual(['X data']);
+    });
+
+    it('builds the whole export for a host with no chat', () => {
+        const { html, filename } = buildExport({ turns: [appTurn()] }, {
+            appTitle: 'High Seas', exportedAt: new Date(2026, 9, 1, 9, 5), extraCss: '.report-number { font-size: 2rem; }</style><script>',
+            catalog: { getAll: () => [] },
+        });
+        expect(filename).toBe('glen-report-2026-10-01-0905.html');
+        expect(html).toContain('<title>High Seas — report, 2026-10-01</title>');
+        expect(html).toContain('.report-number { font-size: 2rem; }<\\/style><script>');
+        expect(html).not.toContain('</style><script>');
+        expect(html).toContain('Sargasso Sea: Protection');
+    });
+
+    it('takes the host\'s sections first when the chat exports', async () => {
+        let captured = '';
+        const RealBlob = globalThis.Blob, realUrl = globalThis.URL;
+        const realClick = window.HTMLAnchorElement.prototype.click;
+        globalThis.Blob = class { constructor(parts) { captured = parts.join(''); } };
+        globalThis.URL = { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} };
+        window.HTMLAnchorElement.prototype.click = () => {};
+        try {
+            const ui = Object.create(ChatUI.prototype);
+            ui.config = {};
+            ui.messagesEl = document.createElement('div');
+            ui.agent = { selectedModel: 'm' };
+            ui.exportSections = async () => [appTurn()];
+            ui.exportCss = () => '.host-css {}';
+            ui.addMessage('user', 'and the fishing?');
+            ui.endTurn('done');
+            await ui.exportHtml();
+            expect(captured.indexOf('Sargasso Sea: Protection')).toBeLessThan(captured.indexOf('and the fishing?'));
+            expect(captured).toContain('.host-css {}');
+            // a host's failure costs its sections, not the export
+            ui.exportSections = async () => { throw new Error('no'); };
+            captured = '';
+            await ui.exportHtml();
+            expect(captured).toContain('and the fishing?');
+            expect(captured).not.toContain('Sargasso Sea');
+        } finally {
+            globalThis.Blob = RealBlob;
+            globalThis.URL = realUrl;
+            window.HTMLAnchorElement.prototype.click = realClick;
+        }
     });
 });

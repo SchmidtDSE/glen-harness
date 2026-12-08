@@ -6,7 +6,8 @@
  *
  * Extracted from geo-agent's app/chat-ui.js. The host builds the DOM it
  * mounts into (geo-agent's layout-manager, or buildChatPanel in ./layout.js)
- * and may override exportRow() to place the export button elsewhere.
+ * and may override exportRow() to place the export button elsewhere, and
+ * exportSections() and exportCss() to put its own sections in the export.
  */
 
 import { sqlArg } from '../src/tool-registry.js';
@@ -1425,62 +1426,27 @@ export class ChatUI {
             this.addMessage('error', "couldn't load the export — check your connection and try again");
             return;
         }
-        const { buildReportHtml, buildMapEmbedHtml, chartIdOf, libraryVersion, sessionDatasets, withChartQueries } = report;
-        const exportCfg = this.exportConfig || resolveExportConfig(this.config);
-
-        // Capture the final map state (one map per saved log). Guarded so a
-        // ChatUI built without a map still exports the report.
-        let mapState = null;
+        // The host app's own sections first (exportSections), then the questions.
+        let own = [];
         try {
-            mapState = this.mapManager?.getExportState?.() ?? null;
+            own = (await this.exportSections()) || [];
         } catch (err) {
-            console.warn('[ChatUI] map capture for export failed:', err);
+            console.warn('[ChatUI] the app\'s sections for the export failed:', err);
         }
-
-        // Each chart the session drew, re-drawn as a static figure. Guarded
-        // like the map: a failed figure costs the figure, not the export.
-        const figures = new Map();
-        // A live chart's query at the settings its figure shows, from the
-        // host's chart renderer (exportQuery), so the code matches the figure.
-        const record = withChartQueries(this._session(), (id) => this.chartRenderer?.exportQuery?.(id));
-        for (const turn of record.turns) {
-            for (const step of turn.steps) {
-                const id = chartIdOf(step);
-                if (!id || figures.has(id)) continue;
-                try {
-                    const svg = this.chartRenderer?.exportFigure?.(id);
-                    if (svg) figures.set(id, svg);
-                } catch (err) {
-                    console.warn('[ChatUI] chart capture for export failed:', err);
-                }
-            }
-        }
-
-        const html = buildReportHtml(record, {
-            figures,
-            title: this._exportTitle(),
+        const session = this._session();
+        const { html, filename } = report.buildExport({ ...session, turns: [...own, ...session.turns] }, {
+            config: this.config,
+            exportConfig: this.exportConfig || resolveExportConfig(this.config),
+            mapManager: this.mapManager,
+            chartRenderer: this.chartRenderer,
+            catalog: this.catalog,
             appTitle: document.title || 'GLEN',
             appUrl: window.location.href,
-            exportedAt: new Date(),
-            s3Endpoint: exportCfg.s3Endpoint,
-            codeLanguage: exportCfg.codeLanguage,
-            projectUrl: exportCfg.projectUrl,
-            version: this.appVersion() ?? libraryVersion(),
-            mapEmbed: buildMapEmbedHtml(mapState, { filename: this._exportFilename() }),
-            basename: this._exportFilename().replace(/\.html$/, ''),
-            datasets: this._exportDatasets(sessionDatasets, record),
+            version: this.appVersion() ?? report.libraryVersion(),
+            extraCss: this.exportCss(),
         });
-
         try {
-            const blob = new Blob([html], { type: 'text/html' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = this._exportFilename();
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            URL.revokeObjectURL(url);
+            report.downloadHtml(html, filename);
         } catch (err) {
             console.error('[ChatUI] Export failed:', err);
             this.addMessage('error',
@@ -1489,34 +1455,19 @@ export class ChatUI {
     }
 
     /**
-     * The datasets the session used, for the report's Data sources section.
-     * Guarded like the map: a failure costs the citations, not the export.
+     * Sections of the host app's own to put before the questions in the
+     * export, such as a report on the subject the reader chose: turns with
+     * `origin: 'app'` (export-report.js, isAppTurn). None by default; a host
+     * overrides this.
+     * @returns {Promise<object[]>|object[]}
      */
-    _exportDatasets(sessionDatasets, record = this._session()) {
-        try {
-            const entries = this.catalog?.getAll?.() || [];
-            const onMap = [...(this.mapManager?.layers?.values?.() || [])]
-                .filter(s => s.visible && s.datasetId).map(s => s.datasetId);
-            return sessionDatasets(record, entries, onMap);
-        } catch (err) {
-            console.warn('[ChatUI] data-source capture for export failed:', err);
-            return [];
-        }
+    exportSections() {
+        return [];
     }
 
-    _exportFilename() {
-        const d = new Date();
-        const pad = (n) => String(n).padStart(2, '0');
-        const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
-                      `-${pad(d.getHours())}${pad(d.getMinutes())}`;
-        return `glen-session-${stamp}.html`;
-    }
-
-    _exportTitle() {
-        const d = new Date();
-        const pad = (n) => String(n).padStart(2, '0');
-        const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-        return `${document.title || 'GLEN'} — session report, ${stamp}`;
+    /** Styles for the figures in the host's sections. None by default. */
+    exportCss() {
+        return '';
     }
 
     /* ------------------------------------------------------------------ */
