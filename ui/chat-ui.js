@@ -821,13 +821,15 @@ export class ChatUI {
         this._exportBtn = btn;
 
         // Observe messagesEl for the first real turn appearing; enable once
-        // we see a .chat-message.user or an .agent-turn child.
+        // we see a .chat-message.user or an .agent-turn child, or the host
+        // has sections of its own to export (hasExportSections).
         const refresh = () => {
             const hasTurn = !!this.messagesEl.querySelector(
                 '.chat-message.user, .agent-turn'
             );
-            btn.disabled = !hasTurn;
+            btn.disabled = !hasTurn && !this.hasExportSections();
         };
+        this._refreshExport = refresh;
         refresh();
         const observer = new MutationObserver(refresh);
         observer.observe(this.messagesEl, { childList: true, subtree: true });
@@ -1463,6 +1465,21 @@ export class ChatUI {
      */
     exportSections() {
         return [];
+    }
+
+    /**
+     * Whether the host has sections to export now, so Export is offered
+     * before the chat has a question. False by default; a host that overrides
+     * it calls refreshExport() when the answer changes.
+     * @returns {boolean}
+     */
+    hasExportSections() {
+        return false;
+    }
+
+    /** Offer or withhold Export again, after hasExportSections() changed. */
+    refreshExport() {
+        this._refreshExport?.();
     }
 
     /** Styles for the figures in the host's sections. None by default. */

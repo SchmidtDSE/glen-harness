@@ -721,3 +721,21 @@ describe('the app\'s own sections', () => {
         }
     });
 });
+
+describe('the export button and the host\'s sections', () => {
+    it('is offered before any question when the host has sections, and follows the host', () => {
+        const ui = Object.create(ChatUI.prototype);
+        ui.config = {};
+        ui.exportConfig = resolveExportConfig({});
+        ui.messagesEl = document.createElement('div');
+        ui.footerRightEl = document.createElement('div');
+        let has = false;
+        ui.hasExportSections = () => has;
+        ui.initExportButton();
+        const btn = ui.footerRightEl.querySelector('#export-btn');
+        expect(btn.disabled).toBe(true);
+        has = true;
+        ui.refreshExport();
+        expect(btn.disabled).toBe(false);
+    });
+});
