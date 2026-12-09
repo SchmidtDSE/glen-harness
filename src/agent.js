@@ -809,7 +809,8 @@ export class Agent {
     /**
      * The reasoning levels the model service can translate for this model
      * (#23): `reasoning_levels` in the model's settings, a subset of `none`,
-     * `low`, `medium` and `high`, in that order. Empty when the model is not
+     * `low`, `medium`, `high` and `max`, in that order (#44). `max` is for a
+     * model whose top setting is above `high`. Empty when the model is not
      * controlled by level. open-llm-proxy derives the list from its
      * per-provider translation table (glen#542 puts each model's settings in
      * its /models response).

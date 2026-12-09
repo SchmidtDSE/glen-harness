@@ -253,6 +253,17 @@ describe('Agent reasoning level (#23)', () => {
         expect(a.reasoningLevel()).toBe('high');
     });
 
+    it('accepts max as a level and as the default (#44)', () => {
+        const a = agentWith({ reasoning_levels: ['low', 'high', 'max'], reasoning_level: 'max' });
+        expect(a.reasoningLevels()).toEqual(['low', 'high', 'max']);
+        expect(a.reasoningLevel()).toBe('max');
+        expect(a._thinkingParams(a.getModelConfig())).toEqual({});
+        a.reasoningLevelOverride = 'high';
+        expect(a._thinkingParams(a.getModelConfig())).toEqual({ reasoning_level: 'high' });
+        a.reasoningLevelOverride = 'max';
+        expect(a._thinkingParams(a.getModelConfig())).toEqual({ reasoning_level: 'max' });
+    });
+
     it('never sends enable_thinking for a model with levels, even with the old toggle settings', () => {
         const a = agentWith({ reasoning_toggle: true, reasoning_default: true, reasoning_levels: ['none', 'high'] });
         expect(a._thinkingParams(a.getModelConfig())).toEqual({});
