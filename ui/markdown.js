@@ -63,13 +63,26 @@ export const REDACTED_KEYS = ['s3_key', 's3_secret', 's3_endpoint', 's3_scope', 
 export function renderMarkdown(md) {
     const text = scrubCredentials(String(md ?? ''));
     if (typeof marked !== 'undefined' && typeof DOMPurify !== 'undefined') {
-        return DOMPurify.sanitize(marked.parse(text));
+        return markCodeNoTranslate(DOMPurify.sanitize(marked.parse(text)));
     }
     if (!renderMarkdown._warned) {
         renderMarkdown._warned = true;
         console.warn('[ChatUI] marked and/or DOMPurify not loaded — chat text will render as escaped plain text. Check the CDN <script> tags in index.html.');
     }
     return `<pre>${escapeHtmlText(text)}</pre>`;
+}
+
+/**
+ * Mark every `<pre>` and `<code>` element `translate="no"`, so browser page
+ * translation (Chrome, Edge, Safari, Firefox) leaves SQL, code, column names
+ * and values as written (#48). An element that already sets `translate` is
+ * left as it is.
+ *
+ * @param {string} html
+ * @returns {string}
+ */
+export function markCodeNoTranslate(html) {
+    return String(html).replace(/<(pre|code)(?=[\s>])(?![^>]*\btranslate=)/gi, '<$1 translate="no"');
 }
 
 /** DOM-free HTML escape (renderMarkdown fallback path). */

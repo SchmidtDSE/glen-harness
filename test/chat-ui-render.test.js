@@ -164,3 +164,42 @@ describe('result actions (addResultAction)', () => {
         expect(body.querySelector('.tool-result-actions')).toBeNull();
     });
 });
+
+describe('code is left alone by browser page translation (#48)', () => {
+    it('marks code blocks and inline code in model answers translate="no", not prose', () => {
+        const el = render('Area by type:\n\n```sql\nSELECT name FROM t\n```\n\nSee `cover_frac`.');
+        expect(el.querySelector('pre').getAttribute('translate')).toBe('no');
+        for (const c of el.querySelectorAll('code')) expect(c.getAttribute('translate')).toBe('no');
+        for (const p of el.querySelectorAll('p')) expect(p.hasAttribute('translate')).toBe(false);
+    });
+
+    it('leaves the plain-text fallback translatable: it is the whole answer', () => {
+        globalThis.DOMPurify = undefined;
+        expect(renderMarkdown('hola')).not.toContain('translate=');
+    });
+
+    it('marks tool-call arguments and SQL translate="no" (renderToolCallArgs)', () => {
+        const ui = Object.create(ChatUI.prototype);
+        const html = ui.renderToolCallArgs({
+            function: { name: 'query', arguments: JSON.stringify({ sql_query: 'SELECT 1' }) },
+        });
+        const el = document.createElement('div');
+        el.innerHTML = html;
+        const blocks = el.querySelectorAll('pre, code');
+        expect(blocks.length).toBeGreaterThan(0);
+        for (const b of blocks) expect(b.getAttribute('translate')).toBe('no');
+    });
+
+    it('marks tool results and their SQL translate="no" (showToolResults)', () => {
+        const ui = Object.create(ChatUI.prototype);
+        const row = document.createElement('details');
+        row.innerHTML = '<summary><span class="row-status running"></span></summary>' +
+            '<div class="agent-turn-row-body"></div>';
+        ui.currentTurn = { rowsByIter: new Map([[1, row]]) };
+        ui.scrollToBottom = () => {};
+        ui.showToolResults([{ name: 'query', success: true, result: '| a |', sqlQuery: 'SELECT a FROM t' }], 1);
+        const blocks = row.querySelectorAll('.agent-turn-row-body pre, .agent-turn-row-body code');
+        expect(blocks.length).toBe(4);
+        for (const b of blocks) expect(b.getAttribute('translate')).toBe('no');
+    });
+});

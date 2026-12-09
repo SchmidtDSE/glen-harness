@@ -293,18 +293,18 @@ export function buildMapEmbedHtml(state, options = {}) {
       <p>This map can go on your own website. It is one self-contained file — no server, no
          account, no build step.</p>
       <ol>
-        <li>Send this file (<code>${safeName}</code>) to whoever looks after your website and
+        <li>Send this file (<code translate="no">${safeName}</code>) to whoever looks after your website and
             ask them to upload it. Any web host will do.</li>
         <li>Ask them to paste this where the map should appear:
-          <pre class="export-embed-snippet"><code>${escapeHtmlText(snippet)}</code></pre>
+          <pre translate="no" class="export-embed-snippet"><code translate="no">${escapeHtmlText(snippet)}</code></pre>
           <button type="button" class="export-embed-copy">Copy snippet</button>
         </li>
         <li>If they put the file somewhere other than beside that page, they will need to change
-            <code>src</code> to wherever it ended up.</li>
+            <code translate="no">src</code> to wherever it ended up.</li>
       </ol>
-      <p class="export-embed-note">The <code>#map</code> on the end shows the map by itself,
+      <p class="export-embed-note">The <code translate="no">#map</code> on the end shows the map by itself,
          without this transcript — <a href="#map">open that view</a> to see what a visitor gets.
-         Drop the <code>#map</code> to embed the whole page instead. Either way the map draws its
+         Drop the <code translate="no">#map</code> to embed the whole page instead. Either way the map draws its
          tiles from the same public sources it came from, so the page needs a network connection,
          and private or signed layers will not appear.</p>
     </div>
@@ -581,9 +581,9 @@ function chunkOutputHtml(step, renderMd, figures) {
         const shown = body.slice(0, 2 + OUTPUT_TABLE_ROWS).join('\n');
         const more = rows > OUTPUT_TABLE_ROWS
             ? `<p class="chunk-more">Showing the first ${OUTPUT_TABLE_ROWS} of ${rows} rows.</p>` : '';
-        return `<div class="chunk-output">${renderMd(shown)}${more}</div>`;
+        return `<div class="chunk-output" translate="no">${renderMd(shown)}${more}</div>`;
     }
-    return `<pre class="chunk-output"><code>${escapeHtmlText(result)}</code></pre>`;
+    return `<pre translate="no" class="chunk-output"><code translate="no">${escapeHtmlText(result)}</code></pre>`;
 }
 
 /**
@@ -612,7 +612,7 @@ function chartOutputHtml(step, figures) {
 /** One code variant per language, only the chosen one visible. */
 function codeVariantsHtml(sql) {
     return '<div class="code-variants">' + CODE_LANGUAGES.map(l =>
-        `<pre class="code-variant" data-lang="${l.id}"><code class="language-${l.id}">` +
+        `<pre translate="no" class="code-variant" data-lang="${l.id}"><code translate="no" class="language-${l.id}">` +
         `${escapeHtmlText(scrubCredentials(wrapQuery(sql, l.id)))}</code></pre>`
     ).join('') + '</div>';
 }
@@ -648,10 +648,10 @@ function consultedHtml(steps) {
     }
     const parts = [];
     if (datasets.length) {
-        parts.push('schemas for ' + datasets.map(d => `<code>${escapeHtmlText(d)}</code>`).join(', '));
+        parts.push('schemas for ' + datasets.map(d => `<code translate="no">${escapeHtmlText(d)}</code>`).join(', '));
     }
     for (const [name, n] of tools) {
-        parts.push(`<code>${escapeHtmlText(name)}</code>${n > 1 ? ` ×${n}` : ''}`);
+        parts.push(`<code translate="no">${escapeHtmlText(name)}</code>${n > 1 ? ` ×${n}` : ''}`);
     }
     return parts.length ? `<p class="report-consulted">Consulted ${parts.join('; ')}.</p>` : '';
 }
@@ -659,8 +659,8 @@ function consultedHtml(steps) {
 function modelName(model) {
     if (!model?.id) return 'an unrecorded model';
     return model.label && model.label !== model.id
-        ? `${escapeHtmlText(model.label)} (<code>${escapeHtmlText(model.id)}</code>)`
-        : `<code>${escapeHtmlText(model.id)}</code>`;
+        ? `${escapeHtmlText(model.label)} (<code translate="no">${escapeHtmlText(model.id)}</code>)`
+        : `<code translate="no">${escapeHtmlText(model.id)}</code>`;
 }
 
 function formatDate(iso) {
@@ -755,9 +755,9 @@ function sessionLogHtml(record) {
             if (result.length > LOG_RESULT_CHARS) result = result.slice(0, LOG_RESULT_CHARS) + '\n… (truncated in the export)';
             const mark = isFailedStep(s) ? '✗' : '✓';
             return `<div class="log-call${isFailedStep(s) ? ' failed' : ''}">
-<p class="log-call-name">${mark} <code>${escapeHtmlText(s.name)}</code>${s.source === 'remote' ? ' <span class="log-tag">MCP</span>' : ''}${stepTiming(s)}</p>
-<pre class="log-args"><code>${escapeHtmlText(scrubCredentials(JSON.stringify(args, null, 2) ?? ''))}</code></pre>
-<pre class="log-result"><code>${escapeHtmlText(result)}</code></pre>
+<p class="log-call-name">${mark} <code translate="no">${escapeHtmlText(s.name)}</code>${s.source === 'remote' ? ' <span class="log-tag">MCP</span>' : ''}${stepTiming(s)}</p>
+<pre translate="no" class="log-args"><code translate="no">${escapeHtmlText(scrubCredentials(JSON.stringify(args, null, 2) ?? ''))}</code></pre>
+<pre translate="no" class="log-result"><code translate="no">${escapeHtmlText(result)}</code></pre>
 </div>`;
         }).join('\n');
         return `<details class="log-turn" id="session-log-${i + 1}" data-print-closed>
@@ -1257,10 +1257,10 @@ export function buildReportHtml(record, opts = {}) {
     The code ${kinds.app ? 'in the questions after it' : 'below'} is exactly what the agent ran; the text around it was written by the model —
     check it against the code and its output.`;
     const version = opts.version
-        ? `GLEN <code>${escapeHtmlText(opts.version)}</code>` : 'a development build of GLEN';
+        ? `GLEN <code translate="no">${escapeHtmlText(opts.version)}</code>` : 'a development build of GLEN';
 
     const setupChunks = CODE_LANGUAGES.map(l =>
-        `<pre class="code-variant" data-lang="${l.id}"><code class="language-${l.id}">` +
+        `<pre translate="no" class="code-variant" data-lang="${l.id}"><code translate="no" class="language-${l.id}">` +
         `${escapeHtmlText(buildSetupSnippet(l.id, opts.s3Endpoint))}</code></pre>`
     ).join('');
 
@@ -1336,8 +1336,8 @@ ${mapEmbed.headTags}
 </aside>
 <section class="report-setup" id="setup">
   <details class="chunk-code"><summary>Code <span class="chunk-tool">setup</span></summary><div class="code-variants">${setupChunks}</div></details>
-  <p class="report-setup-note">To re-run this analysis yourself, run the setup chunk once: it points <code>s3://</code> paths at the
-     public endpoint (<code>${escapeHtmlText(opts.s3Endpoint || PUBLIC_S3_ENDPOINT)}</code>) with anonymous access.
+  <p class="report-setup-note">To re-run this analysis yourself, run the setup chunk once: it points <code translate="no">s3://</code> paths at the
+     public endpoint (<code translate="no">${escapeHtmlText(opts.s3Endpoint || PUBLIC_S3_ENDPOINT)}</code>) with anonymous access.
      Public buckets only — private data is not reachable this way.${downloadButtons ? `
      Or download the whole session as a script or notebook (<em>Download</em>, under Options).` : ''}</p>
 </section>

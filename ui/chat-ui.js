@@ -1212,18 +1212,18 @@ export class ChatUI {
             const sqlText = found?.sql ?? null;
             const sqlKey = found?.key;
             if (sqlText) {
-                argDisplay += `<details class="sql-detail"><summary>SQL</summary><pre><code class="language-sql">${this.escapeHtml(sqlText)}</code></pre></details>`;
+                argDisplay += `<details class="sql-detail"><summary>SQL</summary><pre translate="no"><code translate="no" class="language-sql">${this.escapeHtml(sqlText)}</code></pre></details>`;
                 const otherArgs = Object.fromEntries(
                     Object.entries(args).filter(([k]) => k !== sqlKey && !REDACTED_KEYS.includes(k))
                 );
                 if (Object.keys(otherArgs).length > 0) {
-                    argDisplay += `<pre><code>${this.escapeHtml(JSON.stringify(otherArgs, null, 2))}</code></pre>`;
+                    argDisplay += `<pre translate="no"><code translate="no">${this.escapeHtml(JSON.stringify(otherArgs, null, 2))}</code></pre>`;
                 }
             } else {
-                argDisplay = `<pre><code>${this.escapeHtml(JSON.stringify(args, null, 2))}</code></pre>`;
+                argDisplay = `<pre translate="no"><code translate="no">${this.escapeHtml(JSON.stringify(args, null, 2))}</code></pre>`;
             }
         } else {
-            argDisplay = `<pre><code>${this.escapeHtml(String(args))}</code></pre>`;
+            argDisplay = `<pre translate="no"><code translate="no">${this.escapeHtml(String(args))}</code></pre>`;
         }
 
         return `<div class="tool-call-item"><strong>${this.escapeHtml(tc.function.name)}</strong>${argDisplay}</div>`;
@@ -1300,9 +1300,9 @@ export class ChatUI {
             const truncated = this.truncateResult(r.result, 2000);
             resultsHtml += `<div class="tool-result-item"><strong>${itemIcon} ${this.escapeHtml(r.name)}</strong>${sourceTag}`;
             if (r.sqlQuery) {
-                resultsHtml += `<details class="sql-detail"><summary>SQL</summary><pre><code class="language-sql">${this.escapeHtml(r.sqlQuery)}</code></pre></details>`;
+                resultsHtml += `<details class="sql-detail"><summary>SQL</summary><pre translate="no"><code translate="no" class="language-sql">${this.escapeHtml(r.sqlQuery)}</code></pre></details>`;
             }
-            resultsHtml += `<pre class="tool-output"><code>${this.escapeHtml(truncated)}</code></pre></div>`;
+            resultsHtml += `<pre translate="no" class="tool-output"><code translate="no">${this.escapeHtml(truncated)}</code></pre></div>`;
         }
         resultsHtml += '</div>';
         body.insertAdjacentHTML('beforeend', resultsHtml);

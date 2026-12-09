@@ -86,7 +86,7 @@ describe('exported document: version', () => {
     it('names the host app\'s build when the host gives one', async () => {
         const html = await exportWith({ appVersion: 'v4.0.7' });
         expect(html).toContain('<meta name="generator" content="GLEN v4.0.7">');
-        expect(html).toContain('GLEN <code>v4.0.7</code>');
+        expect(html).toContain('GLEN <code translate="no">v4.0.7</code>');
     });
 
     it('falls back to the harness\'s own build without one', async () => {
