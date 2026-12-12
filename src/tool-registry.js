@@ -33,6 +33,13 @@
 // client gives them a short timeout and the agent a higher result cap.
 export const METADATA_TOOLS = ['get_schema', 'get_stac_details', 'get_collection', 'browse_stac_catalog'];
 
+// The remote tools that only read, so the agent may run several of them from
+// one model turn at the same time (glen-harness#50). A remote tool not listed
+// here, such as register_hex_tiles, which writes, runs in order with the local
+// tools, unless its server marks it read-only (MCP's `readOnlyHint`). `query`
+// is mcp-data-server's SQL tool; `read_rows` and `decide` are text-query's.
+export const CONCURRENT_TOOLS = ['query', 'read_rows', 'decide', ...METADATA_TOOLS];
+
 export const REMOTE_SQL_ARGS = ['sql_query', 'sql', 'query'];
 export const LOCAL_SQL_ARGS = ['sql'];
 
@@ -124,6 +131,9 @@ export class ToolRegistry {
      * @param {Object} [options]
      * @param {string[]} [options.memoTools] - Override the idempotent-read
      *   whitelist. Pass `[]` to disable memoization entirely.
+     * @param {string[]} [options.concurrentTools] - Override the remote tools
+     *   the agent may run at the same time (CONCURRENT_TOOLS). Pass `[]` to
+     *   run every call in order, except tools their server marks read-only.
      */
     constructor(options = {}) {
         /** @type {Map<string, ToolEntry>} */
@@ -131,6 +141,7 @@ export class ToolRegistry {
         /** Session-scoped memo cache for idempotent reads (#281). */
         this.memoCache = new Map();
         this.memoWhitelist = new Set(options.memoTools ?? DEFAULT_MEMO_TOOLS);
+        this.concurrentTools = new Set(options.concurrentTools ?? CONCURRENT_TOOLS);
     }
 
     /**
@@ -202,6 +213,7 @@ export class ToolRegistry {
                 mcpClient,
                 argsRewriter,
                 rank,
+                readOnly: tool.annotations?.readOnlyHint === true,
             });
             count++;
         }
@@ -280,6 +292,16 @@ export class ToolRegistry {
     isLocal(name) {
         const tool = this.tools.get(name);
         return tool?.source === 'local';
+    }
+
+    /**
+     * Whether calls to a tool may run at the same time as other such calls in
+     * one model turn: a remote tool that only reads (glen-harness#50). Local
+     * tools change app state, so they always run in order.
+     */
+    runsConcurrently(name) {
+        const tool = this.tools.get(name);
+        return tool?.source === 'remote' && (tool.readOnly || this.concurrentTools.has(name));
     }
 
     /**

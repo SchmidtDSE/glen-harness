@@ -180,6 +180,8 @@ registry.registerRemote(sdm.getTools(), sdm, null, { rank: 1, include: ['fit_sdm
 
 An `include` name the server does not list is logged as a warning.
 
+When the model asks for several tools in one turn, the agent runs the remote calls that only read at the same time, so the turn takes about as long as its slowest call ([#50](https://github.com/SchmidtDSE/glen-harness/issues/50)). These are the tools in `CONCURRENT_TOOLS` (`query`, `read_rows`, `decide` and the metadata lookups), and any tool whose server marks it `readOnlyHint` in its MCP annotations. `new ToolRegistry({ concurrentTools: [...] })` replaces the list. Local tools, which change the app's state, and remote tools that may write, such as `register_hex_tiles`, run in order after them. The model receives the results in the order of its calls either way.
+
 Model settings (`temperature`, `max_tokens`, `prompt_cache`, `reasoning_toggle`, `llm_timeout_seconds`, `max_tool_calls`, and others) are read from the config object, per model first and then globally. They are documented in the geo-agent [configuration guide](https://github.com/boettiger-lab/geo-agent/blob/main/docs/guide/configuration.md).
 
 ## Changes from geo-agent

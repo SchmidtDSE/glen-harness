@@ -444,30 +444,18 @@ export class Agent {
                 // Signal that tools are now executing
                 this.onToolExecuting(calls);
 
-                // Execute all tool calls
-                const results = [];
-                for (const tc of calls) {
-                    let args;
-                    try {
-                        args = typeof tc.function.arguments === 'string'
-                            ? JSON.parse(tc.function.arguments)
-                            : tc.function.arguments;
-                    } catch {
-                        const err = 'Error: Invalid JSON in tool arguments';
-                        turnMessages.push({ role: 'tool', tool_call_id: tc.id, content: err });
-                        results.push({ name: tc.function.name, result: err, source: 'error' });
-                        continue;
-                    }
-
-                    const execResult = await withAbort(this.toolRegistry.execute(tc.function.name, args));
+                // Execute the turn's calls. Remote read-only calls run at the
+                // same time, and the rest (local map tools, which change app
+                // state, and remote tools that may write) run in order after
+                // them (glen-harness#50). Results and tool messages keep call
+                // order: the checks below index results[i] against calls[i].
+                const results = new Array(calls.length);
+                const toolMessages = new Array(calls.length);
+                const record = (i, tc, args, execResult) => {
                     // The call's arguments ride along for the host's result
                     // actions (ChatUI.addResultAction), such as a download
                     // that re-runs a query with the same endpoint.
-                    results.push({ ...execResult, args });
-
-                    // Track SQL queries
-                    if (execResult.sqlQuery) sqlQueries.push(execResult.sqlQuery);
-
+                    results[i] = { ...execResult, args };
                     // Add to conversation, capped so a large query result cannot
                     // use up the context mid-turn. Metadata results get a higher
                     // cap: the model writes SQL from the schema (#42).
@@ -476,12 +464,48 @@ export class Agent {
                     const resultContent = execResult.result?.length > cap
                         ? execResult.result.substring(0, cap) + '\n... (truncated)'
                         : execResult.result;
-                    turnMessages.push({
-                        role: 'tool',
-                        tool_call_id: tc.id,
-                        content: resultContent,
-                    });
+                    toolMessages[i] = { role: 'tool', tool_call_id: tc.id, content: resultContent };
+                };
+                const concurrent = [];
+                const inOrder = [];
+                calls.forEach((tc, i) => {
+                    let args;
+                    try {
+                        args = typeof tc.function.arguments === 'string'
+                            ? JSON.parse(tc.function.arguments)
+                            : tc.function.arguments;
+                    } catch {
+                        const err = 'Error: Invalid JSON in tool arguments';
+                        toolMessages[i] = { role: 'tool', tool_call_id: tc.id, content: err };
+                        results[i] = { name: tc.function.name, result: err, source: 'error' };
+                        return;
+                    }
+                    const runsConcurrently = this.toolRegistry.runsConcurrently?.(tc.function.name);
+                    (runsConcurrently ? concurrent : inOrder).push({ tc, i, args });
+                });
+
+                // One call that throws must not lose the others' results. An
+                // abort rejects the race and cancels the whole turn.
+                const settled = await withAbort(Promise.allSettled(
+                    concurrent.map(({ tc, args }) => this.toolRegistry.execute(tc.function.name, args)),
+                ));
+                settled.forEach((s, k) => {
+                    const { tc, i, args } = concurrent[k];
+                    const execResult = s.status === 'fulfilled' ? s.value : {
+                        success: false,
+                        name: tc.function.name,
+                        result: `Error executing ${tc.function.name}: ${s.reason?.message ?? s.reason}`,
+                        source: 'error',
+                    };
+                    record(i, tc, args, execResult);
+                });
+                for (const { tc, i, args } of inOrder) {
+                    record(i, tc, args, await withAbort(this.toolRegistry.execute(tc.function.name, args)));
                 }
+
+                // Track SQL queries, and add the results to the conversation, in call order.
+                for (const r of results) if (r.sqlQuery) sqlQueries.push(r.sqlQuery);
+                turnMessages.push(...toolMessages);
 
                 // Show results
                 this.onToolResults(results, iterations);

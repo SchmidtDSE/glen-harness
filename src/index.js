@@ -14,6 +14,7 @@ export {
     isFailedToolResult,
     REMOTE_SQL_ARGS,
     LOCAL_SQL_ARGS,
+    CONCURRENT_TOOLS,
 } from './tool-registry.js';
 export {
     applyProxyModelList,
