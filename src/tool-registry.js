@@ -132,8 +132,10 @@ export class ToolRegistry {
      * @param {string[]} [options.memoTools] - Override the idempotent-read
      *   whitelist. Pass `[]` to disable memoization entirely.
      * @param {string[]} [options.concurrentTools] - Override the remote tools
-     *   the agent may run at the same time (CONCURRENT_TOOLS). Pass `[]` to
-     *   run every call in order, except tools their server marks read-only.
+     *   the agent may run at the same time (CONCURRENT_TOOLS). With an
+     *   override only these do: a server's `readOnlyHint` is then ignored,
+     *   since MCP annotations are the server's unverified claims. Pass `[]`
+     *   to run every call in order.
      */
     constructor(options = {}) {
         /** @type {Map<string, ToolEntry>} */
@@ -142,6 +144,7 @@ export class ToolRegistry {
         this.memoCache = new Map();
         this.memoWhitelist = new Set(options.memoTools ?? DEFAULT_MEMO_TOOLS);
         this.concurrentTools = new Set(options.concurrentTools ?? CONCURRENT_TOOLS);
+        this.trustReadOnlyHint = options.concurrentTools === undefined;
     }
 
     /**
@@ -297,11 +300,13 @@ export class ToolRegistry {
     /**
      * Whether calls to a tool may run at the same time as other such calls in
      * one model turn: a remote tool that only reads (glen-harness#50). Local
-     * tools change app state, so they always run in order.
+     * tools change app state, so they always run in order. A server's
+     * `readOnlyHint` counts only when the host gave no concurrentTools list.
      */
     runsConcurrently(name) {
         const tool = this.tools.get(name);
-        return tool?.source === 'remote' && (tool.readOnly || this.concurrentTools.has(name));
+        if (tool?.source !== 'remote') return false;
+        return this.concurrentTools.has(name) || (this.trustReadOnlyHint && tool.readOnly);
     }
 
     /**

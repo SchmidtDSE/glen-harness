@@ -228,6 +228,50 @@ describe('MCPClient callTool', () => {
         }
     });
 
+    it('calls that fail together share one reconnect and all retry on its client (#50)', async () => {
+        vi.useFakeTimers();
+        try {
+            const c = new MCPClient('https://mcp/');
+            await c.connect();
+            const first = lastClient();
+            first.callTool.mockRejectedValue(new TypeError('fetch failed'));
+
+            const calls = [c.callTool('query', { n: 1 }), c.callTool('query', { n: 2 }), c.callTool('query', { n: 3 })];
+            await vi.advanceTimersByTimeAsync(2000);
+            const out = await Promise.all(calls);
+
+            expect(out).toEqual(['ok', 'ok', 'ok']);
+            expect(clientInstances).toHaveLength(2);   // one reconnect, not three
+            expect(first.close).toHaveBeenCalledTimes(1);
+            expect(lastClient().callTool).toHaveBeenCalledTimes(3);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('a call that fails after another call has reconnected retries without reconnecting (#50)', async () => {
+        vi.useFakeTimers();
+        try {
+            const c = new MCPClient('https://mcp/');
+            await c.connect();
+            const first = lastClient();
+            let rejectLate;
+            first.callTool
+                .mockRejectedValueOnce(new TypeError('fetch failed'))
+                .mockImplementationOnce(() => new Promise((_, reject) => { rejectLate = reject; }));
+
+            const early = c.callTool('query', { n: 1 });
+            const late = c.callTool('query', { n: 2 });
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(await early).toBe('ok');
+            rejectLate(new TypeError('fetch failed'));
+            expect(await late).toBe('ok');
+            expect(clientInstances).toHaveLength(2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('gives metadata tools a short response timeout and the rest the long one (#20)', async () => {
         const c = new MCPClient('https://mcp/', {}, { toolTimeoutsMs: { query: 120000, fit_sdm: 0 } });
         await c.connect();

@@ -2,8 +2,8 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { Agent } from '../src/agent.js';
 import { ToolRegistry, CONCURRENT_TOOLS } from '../src/tool-registry.js';
 
-// glen-harness#50: a turn's remote read-only calls run at the same time; local
-// tools and remote tools that may write run in order after them.
+// glen-harness#50: a turn's adjacent remote read-only calls run at the same
+// time; local tools and remote tools that may write keep the model's order.
 
 const reply = (message) => ({
     ok: true,
@@ -30,7 +30,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * A real registry with remote tools on a fake MCP client whose calls log when
  * they start and end, and local tools that do the same.
  */
-function setup({ delays = {}, fail = {}, annotations = {} } = {}) {
+function setup({ delays = {}, fail = {}, annotations = {}, config = {} } = {}) {
     const log = [];
     let running = 0;
     let maxRunning = 0;
@@ -66,7 +66,7 @@ function setup({ delays = {}, fail = {}, annotations = {} } = {}) {
             return `shown ${layer}`;
         },
     });
-    const agent = new Agent({ llm_models: [{ value: 'm', endpoint: 'https://x/v1', api_key: 'k' }] }, registry);
+    const agent = new Agent({ llm_models: [{ value: 'm', endpoint: 'https://x/v1', api_key: 'k' }], ...config }, registry);
     agent.setSystemPrompt('system');
     return { agent, registry, log, maxRunning: () => maxRunning };
 }
@@ -107,24 +107,49 @@ describe('concurrent remote calls (glen-harness#50)', () => {
         expect(toolMsgs.map((m) => m.content)).toEqual(['result of slow', 'result of fast']);
     });
 
-    it('runs local tools and writing remote tools in order, after the concurrent calls', async () => {
-        const { agent, log } = setup({ delays: { a: 30, b: 30, hex: 10 } });
+    it('keeps the model\'s order around local and writing calls, running only adjacent reads together', async () => {
+        const { agent, log } = setup({ delays: { a: 30, b: 30, c: 30, hex: 10 } });
         const sent = mockLLM(
             calls(
-                tc('c1', 'show_layer', { layer: 'one' }),
-                tc('c2', 'query', { sql_query: 'a' }),
-                tc('c3', 'register_hex_tiles', { sql: 'hex' }),
-                tc('c4', 'show_layer', { layer: 'two' }),
-                tc('c5', 'query', { sql_query: 'b' }),
+                tc('c1', 'query', { sql_query: 'a' }),
+                tc('c2', 'query', { sql_query: 'b' }),
+                tc('c3', 'show_layer', { layer: 'one' }),
+                tc('c4', 'register_hex_tiles', { sql: 'hex' }),
+                tc('c5', 'query', { sql_query: 'c' }),
             ),
             text('done'),
         );
         await agent.processMessage('q');
 
-        expect(log.slice(0, 2).sort()).toEqual(['start a', 'start b']);
-        expect(log.slice(4)).toEqual(['local one', 'start hex', 'end hex', 'local two']);
+        expect(log.slice(0, 2)).toEqual(['start a', 'start b']);
+        expect(log.slice(2, 4).sort()).toEqual(['end a', 'end b']);
+        expect(log.slice(4)).toEqual(['local one', 'start hex', 'end hex', 'start c', 'end c']);
         const toolMsgs = sent[1].messages.filter((m) => m.role === 'tool');
         expect(toolMsgs.map((m) => m.tool_call_id)).toEqual(['c1', 'c2', 'c3', 'c4', 'c5']);
+    });
+
+    it('a read the model put after a write runs after it', async () => {
+        const { agent, log } = setup();
+        mockLLM(
+            calls(tc('c1', 'register_hex_tiles', { sql: 'hex' }), tc('c2', 'query', { sql_query: 'a' })),
+            text('done'),
+        );
+        await agent.processMessage('q');
+        expect(log).toEqual(['start hex', 'end hex', 'start a', 'end a']);
+    });
+
+    it('runs at most four calls at once by default, and max_concurrent_tools changes it', async () => {
+        const many = Array.from({ length: 10 }, (_, k) => tc(`c${k}`, 'query', { sql_query: `q${k}` }));
+        const four = setup();
+        mockLLM(calls(...many), text('done'));
+        const result = await four.agent.processMessage('q');
+        expect(four.maxRunning()).toBe(4);
+        expect(result.sqlQueries).toEqual(many.map((_, k) => `q${k}`));
+
+        const two = setup({ config: { max_concurrent_tools: 2 } });
+        mockLLM(calls(...many), text('done'));
+        await two.agent.processMessage('q');
+        expect(two.maxRunning()).toBe(2);
     });
 
     it('keeps the other results when one concurrent call fails', async () => {
@@ -163,9 +188,10 @@ describe('ToolRegistry.runsConcurrently', () => {
         expect(CONCURRENT_TOOLS).not.toContain('register_hex_tiles');
     });
 
-    it('takes an override list', () => {
+    it('takes an override list, which also overrules a server\'s readOnlyHint', () => {
         const registry = new ToolRegistry({ concurrentTools: [] });
-        registry.registerRemote([{ name: 'query' }], {});
+        registry.registerRemote([{ name: 'query' }, { name: 'hinted', annotations: { readOnlyHint: true } }], {});
         expect(registry.runsConcurrently('query')).toBe(false);
+        expect(registry.runsConcurrently('hinted')).toBe(false);
     });
 });
