@@ -503,7 +503,7 @@ export class Agent {
                         record(i, tc, args, await withAbort(this.toolRegistry.execute(tc.function.name, args)));
                         continue;
                     }
-                    await withAbort(this._runConcurrently(step.calls, record));
+                    await withAbort(this._runConcurrently(step.calls, record, signal));
                 }
 
                 // Track SQL queries, and add the results to the conversation, in call order.
@@ -633,12 +633,14 @@ export class Agent {
     /**
      * Run a step's read-only remote calls, at most maxConcurrentTools at a
      * time. A call that throws becomes an error result, so it does not lose
-     * the others' results.
+     * the others' results. Calls not yet started are dropped once `signal`
+     * aborts.
      */
-    async _runConcurrently(stepCalls, record) {
+    async _runConcurrently(stepCalls, record, signal) {
         let next = 0;
         const worker = async () => {
-            while (next < stepCalls.length) {
+            // After Stop the turn has ended: start none of the queued calls.
+            while (next < stepCalls.length && !signal?.aborted) {
                 const { tc, i, args } = stepCalls[next++];
                 let execResult;
                 try {

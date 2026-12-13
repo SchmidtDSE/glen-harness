@@ -165,6 +165,17 @@ describe('concurrent remote calls (glen-harness#50)', () => {
         expect(toolMsgs[1].content).toBe('result of good');
     });
 
+    it('starts none of the queued calls after Stop', async () => {
+        const { agent, log } = setup({ delays: Object.fromEntries(Array.from({ length: 8 }, (_, k) => [`q${k}`, 100])) });
+        mockLLM(calls(...Array.from({ length: 8 }, (_, k) => tc(`c${k}`, 'query', { sql_query: `q${k}` }))));
+        const pending = agent.processMessage('q');
+        await sleep(30);
+        agent.abort();
+        expect((await pending).cancelled).toBe(true);
+        await sleep(250);
+        expect(log.filter((l) => l.startsWith('start'))).toHaveLength(4);
+    });
+
     it('cancels the whole turn on abort', async () => {
         const { agent } = setup({ delays: { a: 500, b: 500 } });
         mockLLM(calls(tc('c1', 'query', { sql_query: 'a' }), tc('c2', 'query', { sql_query: 'b' })));
@@ -186,6 +197,18 @@ describe('ToolRegistry.runsConcurrently', () => {
         expect(registry.runsConcurrently('show_layer')).toBe(false);
         expect(registry.runsConcurrently('missing')).toBe(false);
         expect(CONCURRENT_TOOLS).not.toContain('register_hex_tiles');
+    });
+
+    it('believes a server that marks a listed tool as writing', () => {
+        const registry = new ToolRegistry();
+        registry.registerRemote([
+            { name: 'query', annotations: { readOnlyHint: false } },
+            { name: 'decide', annotations: { destructiveHint: true } },
+            { name: 'read_rows', annotations: { readOnlyHint: true } },
+        ], {});
+        expect(registry.runsConcurrently('query')).toBe(false);
+        expect(registry.runsConcurrently('decide')).toBe(false);
+        expect(registry.runsConcurrently('read_rows')).toBe(true);
     });
 
     it('takes an override list, which also overrules a server\'s readOnlyHint', () => {

@@ -63,7 +63,7 @@ A replay of every logged response from 2026-06-14 to 2026-11-26 through these fu
 | `ui/chat-docked.css` | Styles for the chat in a page column (geo-agent's sidebar look), coloured by CSS tokens a host can override, such as `--control-bg`. |
 
 ```js
-const H = 'https://cdn.jsdelivr.net/gh/SchmidtDSE/glen-harness@v0.12.0';
+const H = 'https://cdn.jsdelivr.net/gh/SchmidtDSE/glen-harness@v0.13.0';
 const [{ Agent, ToolRegistry }, { ChatUI, buildChatPanel, loadChatDeps }] =
     await Promise.all([import(`${H}/src/index.js`), import(`${H}/ui/index.js`)]);
 
@@ -126,7 +126,7 @@ With `authFailed` the chat says the data server needs a token and opens the pane
 An app whose tools all run in the page imports the `./core` entry (`src/core.js`) and the chat module:
 
 ```js
-const H = 'https://cdn.jsdelivr.net/gh/SchmidtDSE/glen-harness@v0.12.0';
+const H = 'https://cdn.jsdelivr.net/gh/SchmidtDSE/glen-harness@v0.13.0';
 const { Agent, ToolRegistry } = await import(`${H}/src/core.js`);
 const { ChatUI } = await import(`${H}/ui/chat-ui.js`);
 ```
@@ -138,10 +138,10 @@ These load nine files: `src/core.js`, `src/agent.js`, `src/tool-registry.js`, `s
 In a browser, import from jsDelivr pinned to a tag. There is no build step.
 
 ```js
-import { Agent, ToolRegistry, MCPClient } from 'https://cdn.jsdelivr.net/gh/SchmidtDSE/glen-harness@v0.12.0/src/index.js';
+import { Agent, ToolRegistry, MCPClient } from 'https://cdn.jsdelivr.net/gh/SchmidtDSE/glen-harness@v0.13.0/src/index.js';
 ```
 
-In Node 20 or later, the same files run directly. Install from git (`npm install github:SchmidtDSE/glen-harness#v0.12.0`), as the package is not yet on npm:
+In Node 20 or later, the same files run directly. Install from git (`npm install github:SchmidtDSE/glen-harness#v0.13.0`), as the package is not yet on npm:
 
 ```js
 import { Agent, ToolRegistry, MCPClient } from 'glen-harness';
@@ -180,7 +180,7 @@ registry.registerRemote(sdm.getTools(), sdm, null, { rank: 1, include: ['fit_sdm
 
 An `include` name the server does not list is logged as a warning.
 
-When the model asks for several tools in one turn, the agent runs remote calls that only read at the same time, so the turn takes about as long as its slowest call ([#50](https://github.com/SchmidtDSE/glen-harness/issues/50)). At most four run at once; `max_concurrent_tools` in the config changes that, and 1 runs every call in order. The tools that count as read-only are those in `CONCURRENT_TOOLS` (`query`, `read_rows`, `decide` and the metadata lookups) and any tool whose server marks it `readOnlyHint` in its MCP annotations. `new ToolRegistry({ concurrentTools: [...] })` replaces the list, and the server's marks are then ignored. Every other call keeps its place in the model's order: local tools change the app's state, and remote tools such as `register_hex_tiles` may write, so only reads that sit next to each other in the model's list run together, and a read never runs before a call the model put ahead of it. The model receives the results in the order of its calls. Calls to one server that fail together, as when it restarts, share one reconnect.
+When the model asks for several tools in one turn, the agent runs remote calls that only read at the same time, so the turn takes about as long as its slowest call ([#50](https://github.com/SchmidtDSE/glen-harness/issues/50)). At most four run at once; `max_concurrent_tools` in the config changes that, and 1 runs every call in order. The tools that count as read-only are those in `CONCURRENT_TOOLS` (`query`, `read_rows`, `decide` and the metadata lookups) and any tool whose server marks it `readOnlyHint` in its MCP annotations. `new ToolRegistry({ concurrentTools: [...] })` replaces the list, and the server's marks are then ignored. Every other call keeps its place in the model's order: local tools change the app's state, and remote tools such as `register_hex_tiles` may write, so only reads that sit next to each other in the model's list run together, and a read never runs before a call the model put ahead of it. The model receives the results in the order of its calls. A server's own mark that a listed tool writes (`readOnlyHint: false` or `destructiveHint: true`) takes it off the list. Calls to one server that fail together, as when it restarts, share one reconnect, and a call whose connection that reconnect closed runs again. Stop cancels the calls not yet started.
 
 Model settings (`temperature`, `max_tokens`, `prompt_cache`, `reasoning_toggle`, `llm_timeout_seconds`, `max_tool_calls`, and others) are read from the config object, per model first and then globally. They are documented in the geo-agent [configuration guide](https://github.com/boettiger-lab/geo-agent/blob/main/docs/guide/configuration.md).
 

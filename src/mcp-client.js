@@ -51,7 +51,7 @@ export class MCPClient {
     constructor(serverUrl, headers = {}, options = {}) {
         this.serverUrl = serverUrl;
         this.headers = headers;
-        this.clientInfo = options.clientInfo ?? { name: 'glen-harness', version: '0.12.0' };
+        this.clientInfo = options.clientInfo ?? { name: 'glen-harness', version: '0.13.0' };
         this.transportFactory = options.transport ?? null;
         this.toolTimeoutsMs = {
             ...Object.fromEntries(METADATA_TOOLS.map(n => [n, METADATA_TOOL_TIMEOUT_MS])),
@@ -265,8 +265,13 @@ export class MCPClient {
             return text;
         } catch (error) {
             const timedOut = isTimeoutError(error);
+            // Another call's reconnect closed the client this call was waiting
+            // on, which the SDK reports as "Connection closed" (#50). The call
+            // itself may have been fine, so it runs again on the new client.
+            const replaced = this.client !== client;
             // If it's a connection error or the response never came, try once more after reconnect
-            const isConnectionError = timedOut ||
+            const isConnectionError = timedOut || replaced ||
+                error.message?.includes('Connection closed') ||
                 error.message?.includes('fetch') ||
                 error.message?.includes('network') ||
                 error.name === 'TypeError';

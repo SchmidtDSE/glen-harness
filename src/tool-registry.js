@@ -217,6 +217,8 @@ export class ToolRegistry {
                 argsRewriter,
                 rank,
                 readOnly: tool.annotations?.readOnlyHint === true,
+                mayWrite: tool.annotations?.readOnlyHint === false
+                    || tool.annotations?.destructiveHint === true,
             });
             count++;
         }
@@ -301,11 +303,15 @@ export class ToolRegistry {
      * Whether calls to a tool may run at the same time as other such calls in
      * one model turn: a remote tool that only reads (glen-harness#50). Local
      * tools change app state, so they always run in order. A server's
-     * `readOnlyHint` counts only when the host gave no concurrentTools list.
+     * `readOnlyHint: true` counts only when the host gave no concurrentTools
+     * list; `readOnlyHint: false` or `destructiveHint: true` always counts.
      */
     runsConcurrently(name) {
         const tool = this.tools.get(name);
         if (tool?.source !== 'remote') return false;
+        // A server that says its tool writes is believed even when the tool's
+        // name is on the list: the list goes by name, whatever the server.
+        if (tool.mayWrite) return false;
         return this.concurrentTools.has(name) || (this.trustReadOnlyHint && tool.readOnly);
     }
 
