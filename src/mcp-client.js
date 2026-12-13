@@ -51,7 +51,7 @@ export class MCPClient {
     constructor(serverUrl, headers = {}, options = {}) {
         this.serverUrl = serverUrl;
         this.headers = headers;
-        this.clientInfo = options.clientInfo ?? { name: 'glen-harness', version: '0.12.0' };
+        this.clientInfo = options.clientInfo ?? { name: 'glen-harness', version: '0.13.0' };
         this.transportFactory = options.transport ?? null;
         this.toolTimeoutsMs = {
             ...Object.fromEntries(METADATA_TOOLS.map(n => [n, METADATA_TOOL_TIMEOUT_MS])),
@@ -68,6 +68,7 @@ export class MCPClient {
         this.reconnectResetMs = 30000;
         this.lastReconnectTime = 0;
         this._connectPromise = null;
+        this._reconnecting = null;
         this._onReconnect = null;
     }
 
@@ -165,9 +166,19 @@ export class MCPClient {
     }
 
     /**
-     * Reconnect with exponential backoff.
+     * Reconnect with exponential backoff. Calls that fail together, such as a
+     * turn's concurrent queries when the server restarts, share one reconnect
+     * rather than each closing the client another has just opened
+     * (glen-harness#50).
      */
-    async reconnect() {
+    reconnect() {
+        if (!this._reconnecting) {
+            this._reconnecting = this._doReconnect().finally(() => { this._reconnecting = null; });
+        }
+        return this._reconnecting;
+    }
+
+    async _doReconnect() {
         const now = Date.now();
         // A fresh attempt after a quiet period gets a clean budget. Rapid
         // retries within one burst still hit the cap (no hammering), but a
@@ -242,6 +253,7 @@ export class MCPClient {
      */
     async callTool(name, args) {
         await this.ensureConnected();
+        const client = this.client;
         const timeout = this.toolTimeoutMs(name);
         const t0 = Date.now();
         console.info(`[MCP] ${name} → ${this.serverUrl} (timeout ${Math.round(timeout / 1000)}s)`);
@@ -253,8 +265,13 @@ export class MCPClient {
             return text;
         } catch (error) {
             const timedOut = isTimeoutError(error);
+            // Another call's reconnect closed the client this call was waiting
+            // on, which the SDK reports as "Connection closed" (#50). The call
+            // itself may have been fine, so it runs again on the new client.
+            const replaced = this.client !== client;
             // If it's a connection error or the response never came, try once more after reconnect
-            const isConnectionError = timedOut ||
+            const isConnectionError = timedOut || replaced ||
+                error.message?.includes('Connection closed') ||
                 error.message?.includes('fetch') ||
                 error.message?.includes('network') ||
                 error.name === 'TypeError';
@@ -262,7 +279,10 @@ export class MCPClient {
             if (isConnectionError) {
                 console.warn(`[MCP] ${name} ${timedOut ? 'got no response' : `failed (${error.message})`}`
                     + ` after ${Date.now() - t0} ms; reconnecting to retry once`);
-                this.connected = false;
+                // Another call may already have reconnected after the same
+                // outage: then retry on its client rather than reconnecting
+                // again.
+                if (this.client === client) this.connected = false;
                 await this.ensureConnected();
                 const t1 = Date.now();
                 const text = await this._callOnce(name, args, timeout);

@@ -51,7 +51,7 @@ describe('MCPClient connect', () => {
     it('identifies itself as glen-harness unless given clientInfo', async () => {
         const { Client } = await import('../src/vendor/mcp-sdk.js');
         await new MCPClient('https://mcp.example/mcp').connect();
-        expect(Client.mock.calls.at(-1)[0]).toEqual({ name: 'glen-harness', version: '0.12.0' });
+        expect(Client.mock.calls.at(-1)[0]).toEqual({ name: 'glen-harness', version: '0.13.0' });
         await new MCPClient('https://mcp.example/mcp', {}, { clientInfo: { name: 'geo-chat-client', version: '2.0.0' } }).connect();
         expect(Client.mock.calls.at(-1)[0]).toEqual({ name: 'geo-chat-client', version: '2.0.0' });
     });
@@ -223,6 +223,78 @@ describe('MCPClient callTool', () => {
             await vi.advanceTimersByTimeAsync(2000);  // backoff delay
             const out = await promise;
             expect(out).toBe('after-retry');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('calls that fail together share one reconnect and all retry on its client (#50)', async () => {
+        vi.useFakeTimers();
+        try {
+            const c = new MCPClient('https://mcp/');
+            await c.connect();
+            const first = lastClient();
+            first.callTool.mockRejectedValue(new TypeError('fetch failed'));
+
+            const calls = [c.callTool('query', { n: 1 }), c.callTool('query', { n: 2 }), c.callTool('query', { n: 3 })];
+            await vi.advanceTimersByTimeAsync(2000);
+            const out = await Promise.all(calls);
+
+            expect(out).toEqual(['ok', 'ok', 'ok']);
+            expect(clientInstances).toHaveLength(2);   // one reconnect, not three
+            expect(first.close).toHaveBeenCalledTimes(1);
+            expect(lastClient().callTool).toHaveBeenCalledTimes(3);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('a call that fails after another call has reconnected retries without reconnecting (#50)', async () => {
+        vi.useFakeTimers();
+        try {
+            const c = new MCPClient('https://mcp/');
+            await c.connect();
+            const first = lastClient();
+            let rejectLate;
+            first.callTool
+                .mockRejectedValueOnce(new TypeError('fetch failed'))
+                .mockImplementationOnce(() => new Promise((_, reject) => { rejectLate = reject; }));
+
+            const early = c.callTool('query', { n: 1 });
+            const late = c.callTool('query', { n: 2 });
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(await early).toBe('ok');
+            rejectLate(new TypeError('fetch failed'));
+            expect(await late).toBe('ok');
+            expect(clientInstances).toHaveLength(2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('a call whose client another call\'s reconnect closed runs again on the new client (#50)', async () => {
+        vi.useFakeTimers();
+        try {
+            const c = new MCPClient('https://mcp/');
+            await c.connect();
+            const first = lastClient();
+            let closeHealthy;
+            first.callTool
+                .mockRejectedValueOnce(new TypeError('fetch failed'))
+                .mockImplementationOnce(() => new Promise((_, reject) => { closeHealthy = reject; }));
+            // Closing the old client fails the call still waiting on it, as the SDK does.
+            first.close.mockImplementation(async () => {
+                const err = new Error('MCP error -32000: Connection closed');
+                err.name = 'McpError';
+                closeHealthy(err);
+            });
+
+            const failing = c.callTool('query', { n: 1 });
+            const healthy = c.callTool('query', { n: 2 });
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(await failing).toBe('ok');
+            expect(await healthy).toBe('ok');
+            expect(clientInstances).toHaveLength(2);
         } finally {
             vi.useRealTimers();
         }

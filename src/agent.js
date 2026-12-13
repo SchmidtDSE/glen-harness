@@ -109,6 +109,9 @@ const HISTORY_TARGET_SHARE = 0.75;
 // the turn's own calls and results need room on top of the history. Override
 // with `history_max_messages`, per model or globally.
 const HISTORY_MAX_MESSAGES = 100;
+// The most remote read-only calls from one model turn that run at the same
+// time (glen-harness#50). Override with `max_concurrent_tools` in the config.
+const MAX_CONCURRENT_TOOLS = 4;
 
 export class Agent {
     /**
@@ -141,6 +144,10 @@ export class Agent {
         // null/0 in either disables the checkpoint for that mode.
         this.maxToolCalls = config.max_tool_calls ?? 15;
         this.maxToolCallsManual = config.max_tool_calls_manual ?? 100;
+        // How many remote read-only calls from one model turn run at the same
+        // time (glen-harness#50). 1 runs every call in order.
+        const width = Number(config.max_concurrent_tools ?? MAX_CONCURRENT_TOOLS);
+        this.maxConcurrentTools = Number.isFinite(width) && width >= 1 ? Math.floor(width) : MAX_CONCURRENT_TOOLS;
         // In-flight turn state preserved across user messages when a turn pauses
         // at a checkpoint. null when no turn is suspended.
         this.suspendedTurn = null;
@@ -444,30 +451,20 @@ export class Agent {
                 // Signal that tools are now executing
                 this.onToolExecuting(calls);
 
-                // Execute all tool calls
-                const results = [];
-                for (const tc of calls) {
-                    let args;
-                    try {
-                        args = typeof tc.function.arguments === 'string'
-                            ? JSON.parse(tc.function.arguments)
-                            : tc.function.arguments;
-                    } catch {
-                        const err = 'Error: Invalid JSON in tool arguments';
-                        turnMessages.push({ role: 'tool', tool_call_id: tc.id, content: err });
-                        results.push({ name: tc.function.name, result: err, source: 'error' });
-                        continue;
-                    }
-
-                    const execResult = await withAbort(this.toolRegistry.execute(tc.function.name, args));
+                // Execute the turn's calls in the model's order, except that a
+                // run of consecutive remote read-only calls goes at the same
+                // time, at most maxConcurrentTools at once (glen-harness#50).
+                // Local map tools change app state and remote tools may write,
+                // so a read never moves ahead of a call the model put before
+                // it. Results and tool messages keep call order: the checks
+                // below index results[i] against calls[i].
+                const results = new Array(calls.length);
+                const toolMessages = new Array(calls.length);
+                const record = (i, tc, args, execResult) => {
                     // The call's arguments ride along for the host's result
                     // actions (ChatUI.addResultAction), such as a download
                     // that re-runs a query with the same endpoint.
-                    results.push({ ...execResult, args });
-
-                    // Track SQL queries
-                    if (execResult.sqlQuery) sqlQueries.push(execResult.sqlQuery);
-
+                    results[i] = { ...execResult, args };
                     // Add to conversation, capped so a large query result cannot
                     // use up the context mid-turn. Metadata results get a higher
                     // cap: the model writes SQL from the schema (#42).
@@ -476,12 +473,42 @@ export class Agent {
                     const resultContent = execResult.result?.length > cap
                         ? execResult.result.substring(0, cap) + '\n... (truncated)'
                         : execResult.result;
-                    turnMessages.push({
-                        role: 'tool',
-                        tool_call_id: tc.id,
-                        content: resultContent,
-                    });
+                    toolMessages[i] = { role: 'tool', tool_call_id: tc.id, content: resultContent };
+                };
+                // Split the calls into steps: a run of consecutive concurrent
+                // calls is one step, and every other call is a step of its own.
+                const steps = [];
+                calls.forEach((tc, i) => {
+                    let args;
+                    try {
+                        args = typeof tc.function.arguments === 'string'
+                            ? JSON.parse(tc.function.arguments)
+                            : tc.function.arguments;
+                    } catch {
+                        const err = 'Error: Invalid JSON in tool arguments';
+                        toolMessages[i] = { role: 'tool', tool_call_id: tc.id, content: err };
+                        results[i] = { name: tc.function.name, result: err, source: 'error' };
+                        return;
+                    }
+                    const concurrent = !!this.toolRegistry.runsConcurrently?.(tc.function.name);
+                    const last = steps.at(-1);
+                    if (concurrent && last?.concurrent) last.calls.push({ tc, i, args });
+                    else steps.push({ concurrent, calls: [{ tc, i, args }] });
+                });
+
+                // An abort rejects the race and cancels the whole turn.
+                for (const step of steps) {
+                    if (!step.concurrent) {
+                        const { tc, i, args } = step.calls[0];
+                        record(i, tc, args, await withAbort(this.toolRegistry.execute(tc.function.name, args)));
+                        continue;
+                    }
+                    await withAbort(this._runConcurrently(step.calls, record, signal));
                 }
+
+                // Track SQL queries, and add the results to the conversation, in call order.
+                for (const r of results) if (r.sqlQuery) sqlQueries.push(r.sqlQuery);
+                turnMessages.push(...toolMessages);
 
                 // Show results
                 this.onToolResults(results, iterations);
@@ -601,6 +628,36 @@ export class Agent {
             }
             throw err;
         }
+    }
+
+    /**
+     * Run a step's read-only remote calls, at most maxConcurrentTools at a
+     * time. A call that throws becomes an error result, so it does not lose
+     * the others' results. Calls not yet started are dropped once `signal`
+     * aborts.
+     */
+    async _runConcurrently(stepCalls, record, signal) {
+        let next = 0;
+        const worker = async () => {
+            // After Stop the turn has ended: start none of the queued calls.
+            while (next < stepCalls.length && !signal?.aborted) {
+                const { tc, i, args } = stepCalls[next++];
+                let execResult;
+                try {
+                    execResult = await this.toolRegistry.execute(tc.function.name, args);
+                } catch (err) {
+                    execResult = {
+                        success: false,
+                        name: tc.function.name,
+                        result: `Error executing ${tc.function.name}: ${err?.message ?? err}`,
+                        source: 'error',
+                    };
+                }
+                record(i, tc, args, execResult);
+            }
+        };
+        const width = Math.max(1, Math.min(this.maxConcurrentTools, stepCalls.length));
+        await Promise.all(Array.from({ length: width }, worker));
     }
 
     /**
