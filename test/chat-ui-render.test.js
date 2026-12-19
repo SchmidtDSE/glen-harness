@@ -120,7 +120,7 @@ describe('result actions (addResultAction)', () => {
         const row = document.createElement('details');
         row.innerHTML = '<summary><span class="row-status running"></span></summary>' +
             '<div class="agent-turn-row-body"></div>';
-        ui.currentTurn = { rowsByIter: new Map([[1, row]]) };
+        ui.currentTurn = { rowsByIter: new Map([[1, row]]), results: [] };
         ui.scrollToBottom = () => {};
         return { ui, body: row.querySelector('.agent-turn-row-body') };
     }
@@ -154,6 +154,40 @@ describe('result actions (addResultAction)', () => {
         warn.mockRestore();
         expect([...body.querySelectorAll('.tool-result-actions button')].map(b => b.textContent)).toEqual(['a', 'b']);
         expect(body.querySelector('.tool-output').textContent).toBe('ok');
+    });
+
+    it('shows one unlabelled set under the answer for a single result', () => {
+        const { ui, body } = setup();
+        ui.addResultAction(r => r.name === 'query' ? Object.assign(document.createElement('button'), { textContent: 'CSV' }) : null);
+        const results = [
+            { name: 'get_schema', success: true, result: '{}' },
+            { name: 'query', success: true, result: '| a |', sqlQuery: 'SELECT 1 AS a' },
+        ];
+        ui.showToolResults(results, 1);
+        expect(ui.currentTurn.results).toEqual(results);
+        const answer = document.createElement('div');
+        ui._addAnswerActions(answer, ui.currentTurn.results);
+        const bars = answer.querySelectorAll('.answer-actions .tool-result-actions');
+        expect(bars.length).toBe(1);
+        expect(bars[0].querySelector('.answer-actions-label')).toBeNull();
+        // the step keeps its own, separate button
+        const inStep = body.querySelector('.tool-result-actions button');
+        const inAnswer = bars[0].querySelector('button');
+        expect(inStep.textContent).toBe('CSV');
+        expect(inAnswer.textContent).toBe('CSV');
+        expect(inAnswer).not.toBe(inStep);
+    });
+
+    it('labels each set under the answer by tool and place when there are several', () => {
+        const { ui } = setup();
+        ui.addResultAction(r => r.name === 'query' ? document.createElement('button') : null);
+        const answer = document.createElement('div');
+        ui._addAnswerActions(answer, [
+            { name: 'query', success: true, result: 'a' },
+            { name: 'get_schema', success: true, result: '{}' },
+            { name: 'query', success: true, result: 'b' },
+        ]);
+        expect([...answer.querySelectorAll('.answer-actions-label')].map(e => e.textContent)).toEqual(['query 1', 'query 2']);
     });
 
     it('stops adding once removed', () => {
