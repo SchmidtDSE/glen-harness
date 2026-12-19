@@ -336,12 +336,16 @@ export class ChatUI {
 
         el.innerHTML = html;
 
-        // Click handler: populate input field
+        // A click puts the example in the input; with send_on_click it is
+        // also sent, unless a turn is running (#55).
+        const sendOnClick = welcome.send_on_click === true;
         el.querySelectorAll('.welcome-example-btn').forEach(btn => {
             btn.addEventListener('click', () => {
+                if (sendOnClick && this.busy) return;
                 this.inputEl.value = btn.textContent;
                 this._autoResizeInput();
                 this.inputEl.focus();
+                if (sendOnClick) this.handleSend();
             });
         });
 

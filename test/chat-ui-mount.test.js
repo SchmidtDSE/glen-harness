@@ -64,6 +64,38 @@ describe('ChatUI on a buildChatPanel mount', () => {
         expect(aborted).toBe(1);
     });
 
+    it('fills the input from a welcome example and does not send it by default', () => {
+        const { mount, ui } = mountUI();
+        let sent = 0;
+        ui.handleSend = () => { sent++; };
+        mount.messages.querySelector('.welcome-example-btn').click();
+        expect(mount.input.value).toBe('First question');
+        expect(sent).toBe(0);
+    });
+
+    it('sends a welcome example on click with send_on_click, unless a turn is running', () => {
+        const { mount, ui } = mountUI({ ...CONFIG, welcome: { ...CONFIG.welcome, send_on_click: true } });
+        const sent = [];
+        ui.handleSend = () => { sent.push(mount.input.value); };
+        const btn = mount.messages.querySelector('.welcome-example-btn');
+        ui.busy = true;
+        btn.click();
+        expect(sent).toEqual([]);
+        expect(mount.input.value).toBe('');
+        ui.busy = false;
+        btn.click();
+        expect(sent).toEqual(['First question']);
+    });
+
+    it('shows a welcome example as the user message when it is sent', async () => {
+        const { mount, ui, agent } = mountUI({ ...CONFIG, welcome: { ...CONFIG.welcome, send_on_click: true } });
+        agent.processMessage = async () => ({ response: 'An answer' });
+        mount.messages.querySelector('.welcome-example-btn').click();
+        await new Promise(r => setTimeout(r, 0));
+        expect(mount.messages.querySelector('.chat-message.user').textContent).toBe('First question');
+        expect(mount.input.value).toBe('');
+    });
+
     it('appends host elements to the message list', () => {
         const { mount, ui } = mountUI();
         const card = document.createElement('section');
