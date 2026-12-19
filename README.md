@@ -55,7 +55,7 @@ A replay of every logged response from 2026-06-14 to 2026-11-26 through these fu
 | `ui/chat-ui.js` | `ChatUI`: the chat panel over an `Agent`. A stop button and Esc abort a running turn, each turn folds into a collapsible list of reasoning and tool calls with their SQL and results, a paused turn can be continued or discarded, and the footer holds the model selector, auto-approve and reasoning toggles, voice input and session export. |
 | `ui/layout.js` | `buildChatPanel(parent, { placeholder })`: the elements `ChatUI` mounts into, for a host without a layout of its own. |
 | `ui/deps.js` | `loadChatDeps()`: loads `chat.css`, `chat-docked.css`, and the marked, DOMPurify and highlight.js scripts the chat renders with, pinned with integrity hashes. |
-| `ui/markdown.js` | Model text to sanitized HTML, and the credential scrub that runs first. |
+| `ui/markdown.js` | Model text to sanitized HTML, and the credential scrub that runs first. Code blocks and inline code are marked `translate="no"`, as are the SQL, arguments and results the chat and the export show, so browser page translation leaves them as written ([#48](https://github.com/SchmidtDSE/glen-harness/issues/48)). |
 | `ui/export-config.js` | `resolveExportConfig`: whether the export button appears, and its settings. |
 | `ui/export-report.js` | The session report that the export button downloads. `ChatUI` imports it with `import()` on the first export, so an app with the export turned off never loads it. |
 | `ui/voice-input.js`, `ui/transcriber.js` | Voice input, loaded only when the config names a `transcription_model`. |
