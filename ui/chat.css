@@ -858,6 +858,17 @@ details[open]>.query-summary-btn::before {
     cursor: default;
 }
 
+/* The same controls under the answer (addResultAction with underAnswer). */
+.answer-actions {
+    margin-top: 8px;
+}
+
+.answer-actions-label {
+    font-size: 11px;
+    color: #666;
+    align-self: center;
+}
+
 .sql-detail summary {
     font-size: 11px;
     color: #4a90e2;
