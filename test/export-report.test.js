@@ -96,10 +96,25 @@ describe('buildReportHtml', () => {
         expect(doc.querySelector('main .code-variant[data-lang="sql"]').textContent).toBe(Q);
     });
 
+    it('marks the SQL chunks and their output translate="no" (#48)', () => {
+        const { doc } = report([turn({ steps: [query()] })]);
+        // the SQL itself
+        const blocks = doc.querySelectorAll('main .chunk .code-variant, main .chunk .code-variant code');
+        expect(blocks.length).toBeGreaterThan(0);
+        for (const b of blocks) expect(b.getAttribute('translate')).toBe('no');
+        // its output: the data stays as stored, whichever way it is rendered
+        const out = doc.querySelector('main .chunk .chunk-output');
+        expect(out.matches('[translate="no"]') || out.firstElementChild?.matches('[translate="no"]')).toBe(true);
+    });
+
     it('caps a long output table and says so', () => {
         const rows = Array.from({ length: 30 }, (_, i) => `| ${i} |`).join('\n');
         const { html } = report([turn({ steps: [query(Q, `| n |\n|---|\n${rows}`)] })]);
         expect(html).toContain('Showing the first 20 of 30 rows.');
+        // the table keeps its values; the note still translates (#48)
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        expect(doc.querySelector('main .chunk-output > [translate="no"]').textContent).toContain('19');
+        expect(doc.querySelector('main .chunk-more').closest('[translate="no"]')).toBeNull();
     });
 
     it('names consulted schemas in one line instead of dumping them', () => {
@@ -175,7 +190,7 @@ describe('buildReportHtml', () => {
     });
 
     it('carries the GLEN version when known', () => {
-        expect(report([turn({})], { version: 'v3.29.0' }).html).toContain('GLEN <code>v3.29.0</code>');
+        expect(report([turn({})], { version: 'v3.29.0' }).html).toContain('GLEN <code translate="no">v3.29.0</code>');
         expect(report([turn({})]).html).toContain('a development build of GLEN');
     });
 
