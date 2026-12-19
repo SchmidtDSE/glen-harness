@@ -156,17 +156,9 @@ describe('result actions (addResultAction)', () => {
         expect(body.querySelector('.tool-output').textContent).toBe('ok');
     });
 
-    it('puts nothing under the answer without underAnswer', () => {
-        const { ui } = setup();
-        ui.addResultAction(() => document.createElement('button'));
-        const answer = document.createElement('div');
-        ui._addAnswerActions(answer, [{ name: 'query', success: true, result: 'ok' }]);
-        expect(answer.querySelector('.answer-actions')).toBeNull();
-    });
-
-    it('with underAnswer, shows one unlabelled set under the answer for a single result', () => {
+    it('shows one unlabelled set under the answer for a single result', () => {
         const { ui, body } = setup();
-        ui.addResultAction(r => r.name === 'query' ? Object.assign(document.createElement('button'), { textContent: 'CSV' }) : null, { underAnswer: true });
+        ui.addResultAction(r => r.name === 'query' ? Object.assign(document.createElement('button'), { textContent: 'CSV' }) : null);
         const results = [
             { name: 'get_schema', success: true, result: '{}' },
             { name: 'query', success: true, result: '| a |', sqlQuery: 'SELECT 1 AS a' },
@@ -186,9 +178,9 @@ describe('result actions (addResultAction)', () => {
         expect(inAnswer).not.toBe(inStep);
     });
 
-    it('with underAnswer, labels each set by tool and place when there are several', () => {
+    it('labels each set under the answer by tool and place when there are several', () => {
         const { ui } = setup();
-        ui.addResultAction(r => r.name === 'query' ? document.createElement('button') : null, { underAnswer: true });
+        ui.addResultAction(r => r.name === 'query' ? document.createElement('button') : null);
         const answer = document.createElement('div');
         ui._addAnswerActions(answer, [
             { name: 'query', success: true, result: 'a' },

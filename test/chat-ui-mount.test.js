@@ -64,9 +64,9 @@ describe('ChatUI on a buildChatPanel mount', () => {
         expect(aborted).toBe(1);
     });
 
-    it('puts underAnswer controls under the answer of a finished turn, and none after a cancelled one', async () => {
+    it('puts result controls under the answer of a finished turn, and none after a cancelled one', async () => {
         const { mount, ui, agent } = mountUI();
-        ui.addResultAction(() => Object.assign(document.createElement('button'), { textContent: 'CSV' }), { underAnswer: true });
+        ui.addResultAction(() => Object.assign(document.createElement('button'), { textContent: 'CSV' }));
         let outcome = { response: 'An answer' };
         agent.processMessage = async () => {
             ui.currentTurn.results.push({ name: 'query', success: true, result: '| a |' });

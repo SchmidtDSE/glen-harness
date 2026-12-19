@@ -71,7 +71,7 @@ export class ChatUI {
         // Set by main.js; the export cites the datasets a session used from it.
         this.catalog = null;
         this.busy = false;
-        // Controls under a tool result (addResultAction): { fn, underAnswer }.
+        // Functions that add controls under a tool result (addResultAction).
         this._resultActions = [];
 
         // Cache DOM refs from layout-manager (no getElementById here).
@@ -1244,26 +1244,24 @@ export class ChatUI {
      * an array of elements, or nothing. A function that throws costs its own
      * controls, not the result.
      *
-     * With `underAnswer: true`, `fn` is called again for each result of a turn
-     * that ends with an answer, and what it returns goes under the answer too,
-     * where a visitor sees it without opening the steps (#56). It must return
-     * new elements on each call.
+     * When the turn ends with an answer, `fn` is called again for each of the
+     * turn's results and what it returns goes under the answer too, where a
+     * visitor sees it without opening the steps (#56). So it must return new
+     * elements on each call.
      *
      * @param {(result: Object) => (Element|Element[]|null|undefined)} fn
-     * @param {{ underAnswer?: boolean }} [options]
      * @returns {() => void} removes the function again
      */
-    addResultAction(fn, { underAnswer = false } = {}) {
+    addResultAction(fn) {
         if (typeof fn !== 'function') throw new TypeError('addResultAction takes a function');
-        const entry = { fn, underAnswer: underAnswer === true };
-        this._resultActions.push(entry);
-        return () => { this._resultActions = this._resultActions.filter(a => a !== entry); };
+        this._resultActions.push(fn);
+        return () => { this._resultActions = this._resultActions.filter(f => f !== fn); };
     }
 
     /** The elements the given actions return for one result. */
     _resultActionElements(actions, result) {
         const els = [];
-        for (const { fn } of actions) {
+        for (const fn of actions) {
             try {
                 const out = fn(result);
                 for (const el of [].concat(out ?? [])) if (el?.nodeType === 1) els.push(el);
@@ -1289,12 +1287,12 @@ export class ChatUI {
     }
 
     /**
-     * Put the controls of `underAnswer` actions under the answer, one bar per
-     * result that has any. With more than one bar, each is labelled by its
+     * Put the result actions' controls under the answer, one bar per result
+     * that has any. With more than one bar, each is labelled by its
      * tool and its place in the turn ("query 2").
      */
     _addAnswerActions(answerEl, results) {
-        const actions = (this._resultActions || []).filter(a => a.underAnswer);
+        const actions = this._resultActions || [];
         if (!actions.length || !answerEl || !results?.length) return;
         const seen = new Map();
         const sets = [];

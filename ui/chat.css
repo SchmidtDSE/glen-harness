@@ -858,7 +858,7 @@ details[open]>.query-summary-btn::before {
     cursor: default;
 }
 
-/* The same controls under the answer (addResultAction with underAnswer). */
+/* The same controls under the answer. */
 .answer-actions {
     margin-top: 8px;
 }
