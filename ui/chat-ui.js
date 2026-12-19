@@ -71,7 +71,7 @@ export class ChatUI {
         // Set by main.js; the export cites the datasets a session used from it.
         this.catalog = null;
         this.busy = false;
-        // Functions that add controls under a tool result (addResultAction).
+        // Controls under a tool result (addResultAction): { fn, underAnswer }.
         this._resultActions = [];
 
         // Cache DOM refs from layout-manager (no getElementById here).
@@ -884,6 +884,7 @@ export class ChatUI {
 
         this.addMessage('user', text);
         this.startTurn();
+        const turnResults = this.currentTurn?.results ?? [];
 
         try {
             const { response, cancelled } = await this.agent.processMessage(text);
@@ -893,7 +894,8 @@ export class ChatUI {
                 this.addMessage('system', 'Query cancelled.');
             } else if (response) {
                 this.endTurn('done');
-                this.addMarkdown('assistant', response);
+                const answerEl = this.addMarkdown('assistant', response);
+                this._addAnswerActions(answerEl, turnResults);
             } else {
                 this.endTurn('done');
             }
@@ -992,6 +994,8 @@ export class ChatUI {
             startedAt: Date.now(),
             rowsByIter: new Map(),
             stepCount: 0,
+            // Every tool result of the turn, for the controls under the answer.
+            results: [],
         };
         this.scrollToBottom();
     }
@@ -1240,13 +1244,34 @@ export class ChatUI {
      * an array of elements, or nothing. A function that throws costs its own
      * controls, not the result.
      *
+     * With `underAnswer: true`, `fn` is called again for each result of a turn
+     * that ends with an answer, and what it returns goes under the answer too,
+     * where a visitor sees it without opening the steps (#56). It must return
+     * new elements on each call.
+     *
      * @param {(result: Object) => (Element|Element[]|null|undefined)} fn
+     * @param {{ underAnswer?: boolean }} [options]
      * @returns {() => void} removes the function again
      */
-    addResultAction(fn) {
+    addResultAction(fn, { underAnswer = false } = {}) {
         if (typeof fn !== 'function') throw new TypeError('addResultAction takes a function');
-        this._resultActions.push(fn);
-        return () => { this._resultActions = this._resultActions.filter(f => f !== fn); };
+        const entry = { fn, underAnswer: underAnswer === true };
+        this._resultActions.push(entry);
+        return () => { this._resultActions = this._resultActions.filter(a => a !== entry); };
+    }
+
+    /** The elements the given actions return for one result. */
+    _resultActionElements(actions, result) {
+        const els = [];
+        for (const { fn } of actions) {
+            try {
+                const out = fn(result);
+                for (const el of [].concat(out ?? [])) if (el?.nodeType === 1) els.push(el);
+            } catch (err) {
+                console.warn('[ChatUI] result action failed:', err);
+            }
+        }
+        return els;
     }
 
     _addResultActions(list, results) {
@@ -1254,15 +1279,7 @@ export class ChatUI {
         if (!actions.length || !list) return;
         const items = list.querySelectorAll(':scope > .tool-result-item');
         results.forEach((r, i) => {
-            const els = [];
-            for (const fn of actions) {
-                try {
-                    const out = fn(r);
-                    for (const el of [].concat(out ?? [])) if (el?.nodeType === 1) els.push(el);
-                } catch (err) {
-                    console.warn('[ChatUI] result action failed:', err);
-                }
-            }
+            const els = this._resultActionElements(actions, r);
             if (!els.length || !items[i]) return;
             const bar = document.createElement('div');
             bar.className = 'tool-result-actions';
@@ -1271,9 +1288,46 @@ export class ChatUI {
         });
     }
 
+    /**
+     * Put the controls of `underAnswer` actions under the answer, one bar per
+     * result that has any. With more than one bar, each is labelled by its
+     * tool and its place in the turn ("query 2").
+     */
+    _addAnswerActions(answerEl, results) {
+        const actions = (this._resultActions || []).filter(a => a.underAnswer);
+        if (!actions.length || !answerEl || !results?.length) return;
+        const seen = new Map();
+        const sets = [];
+        for (const r of results) {
+            const els = this._resultActionElements(actions, r);
+            if (!els.length) continue;
+            const n = (seen.get(r.name) || 0) + 1;
+            seen.set(r.name, n);
+            sets.push({ label: `${r.name} ${n}`, els });
+        }
+        if (!sets.length) return;
+        const wrap = document.createElement('div');
+        wrap.className = 'answer-actions';
+        for (const { label, els } of sets) {
+            const bar = document.createElement('div');
+            bar.className = 'tool-result-actions';
+            if (sets.length > 1) {
+                const tag = document.createElement('span');
+                tag.className = 'answer-actions-label';
+                tag.textContent = label;
+                bar.appendChild(tag);
+            }
+            bar.append(...els);
+            wrap.appendChild(bar);
+        }
+        answerEl.appendChild(wrap);
+        this.scrollToBottom();
+    }
+
     showToolResults(results, iteration) {
         this._recordResults(results, iteration);
         if (!this.currentTurn) return;
+        this.currentTurn.results?.push(...results);
         const row = this.currentTurn.rowsByIter.get(iteration);
         if (!row) return;
 
@@ -1527,6 +1581,7 @@ export class ChatUI {
         });
 
         this.scrollToBottom();
+        return el;
     }
 
     /* ------------------------------------------------------------------ */

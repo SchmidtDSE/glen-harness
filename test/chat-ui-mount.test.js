@@ -64,6 +64,25 @@ describe('ChatUI on a buildChatPanel mount', () => {
         expect(aborted).toBe(1);
     });
 
+    it('puts underAnswer controls under the answer of a finished turn, and none after a cancelled one', async () => {
+        const { mount, ui, agent } = mountUI();
+        ui.addResultAction(() => Object.assign(document.createElement('button'), { textContent: 'CSV' }), { underAnswer: true });
+        let outcome = { response: 'An answer' };
+        agent.processMessage = async () => {
+            ui.currentTurn.results.push({ name: 'query', success: true, result: '| a |' });
+            return outcome;
+        };
+        mount.input.value = 'How many?';
+        await ui.handleSend();
+        const answer = mount.messages.querySelector('.chat-message.assistant:not(.welcome-message)');
+        expect(answer.querySelector('.answer-actions button').textContent).toBe('CSV');
+
+        outcome = { cancelled: true };
+        mount.input.value = 'Again';
+        await ui.handleSend();
+        expect(mount.messages.querySelectorAll('.answer-actions').length).toBe(1);
+    });
+
     it('appends host elements to the message list', () => {
         const { mount, ui } = mountUI();
         const card = document.createElement('section');
