@@ -581,7 +581,7 @@ function chunkOutputHtml(step, renderMd, figures) {
         const shown = body.slice(0, 2 + OUTPUT_TABLE_ROWS).join('\n');
         const more = rows > OUTPUT_TABLE_ROWS
             ? `<p class="chunk-more">Showing the first ${OUTPUT_TABLE_ROWS} of ${rows} rows.</p>` : '';
-        return `<div class="chunk-output" translate="no">${renderMd(shown)}${more}</div>`;
+        return `<div class="chunk-output"><div translate="no">${renderMd(shown)}</div>${more}</div>`;
     }
     return `<pre translate="no" class="chunk-output"><code translate="no">${escapeHtmlText(result)}</code></pre>`;
 }

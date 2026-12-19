@@ -103,13 +103,18 @@ describe('buildReportHtml', () => {
         expect(blocks.length).toBeGreaterThan(0);
         for (const b of blocks) expect(b.getAttribute('translate')).toBe('no');
         // its output: the data stays as stored, whichever way it is rendered
-        expect(doc.querySelector('main .chunk .chunk-output').closest('[translate="no"]')).not.toBeNull();
+        const out = doc.querySelector('main .chunk .chunk-output');
+        expect(out.matches('[translate="no"]') || out.firstElementChild?.matches('[translate="no"]')).toBe(true);
     });
 
     it('caps a long output table and says so', () => {
         const rows = Array.from({ length: 30 }, (_, i) => `| ${i} |`).join('\n');
         const { html } = report([turn({ steps: [query(Q, `| n |\n|---|\n${rows}`)] })]);
         expect(html).toContain('Showing the first 20 of 30 rows.');
+        // the table keeps its values; the note still translates (#48)
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        expect(doc.querySelector('main .chunk-output > [translate="no"]').textContent).toContain('19');
+        expect(doc.querySelector('main .chunk-more').closest('[translate="no"]')).toBeNull();
     });
 
     it('names consulted schemas in one line instead of dumping them', () => {
