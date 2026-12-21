@@ -364,7 +364,8 @@ export class ToolRegistry {
                     name,
                     result: raw,
                     source: 'remote',
-                    sqlQuery: sqlArg(args, true)?.sql ?? null,
+                    // the SQL that ran, after the host's rewriter filled it in (glen#668)
+                    sqlQuery: sqlArg(finalArgs, true)?.sql ?? null,
                 };
             }
         } catch (error) {
