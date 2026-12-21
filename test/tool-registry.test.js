@@ -33,6 +33,18 @@ describe('ToolRegistry argsRewriter', () => {
         });
     });
 
+    it('records the SQL the rewriter filled in, which is what ran (glen#668)', async () => {
+        const callTool = vi.fn(async () => '| n |');
+        const rewriter = (name, args) => ({ ...args, sql_query: args.sql_query.replace('{{ISO}}', "'BRA'") });
+        const reg = new ToolRegistry();
+        reg.registerRemote([stubMcpTool('query')], { callTool }, rewriter);
+
+        const r = await reg.execute('query', { sql_query: 'SELECT 1 WHERE iso = {{ISO}}' });
+
+        expect(callTool).toHaveBeenCalledWith('query', { sql_query: "SELECT 1 WHERE iso = 'BRA'" });
+        expect(r.sqlQuery).toBe("SELECT 1 WHERE iso = 'BRA'");
+    });
+
     it('rewriter return value of original args (no-op) leaves the call untouched', async () => {
         const callTool = vi.fn(async () => 'ok');
         const rewriter = vi.fn((name, args) => args);
