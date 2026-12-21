@@ -1,2 +1,3 @@
-node_modules/
+node_modules
+# no trailing slash: a worktree's node_modules may be a symlink, which node_modules/ does not match
 coverage/
