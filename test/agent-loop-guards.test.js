@@ -221,6 +221,23 @@ describe('final answer that announces a check it never ran (glen-harness#26)', (
         ]) expect(a.announcedCheck(text), text).toBeNull();
     });
 
+    it('finds a closing announcement whatever its verb (glen-harness#63)', () => {
+        const a = agent();
+        for (const text of [
+            'The recursive CTE drops the attribute columns. Let me carry them through.',
+            'Let me inspect what PAD-US records actually cover these cells.',
+            'The join failed.\n\nNow I\'ll rewrite it with a CTE.',
+            'Let me summarize the results:',
+        ]) expect(a.announcedCheck(text), text).not.toBeNull();
+        for (const text of [
+            'Let me carry them through. The total is 26.5M acres.',
+            'Let me lay out the SQL:\n\n```sql\nSELECT 1\n```',
+            'The total is 26.5M acres. I\'ll leave it there.',
+            'The map has no labels, so I\'ll give the numbers here.',
+            'Let me know which one you meant.',
+        ]) expect(a.announcedCheck(text), text).toBeNull();
+    });
+
     it('asks once, then runs the check the model announced', async () => {
         const execute = vi.fn(async () => ({ success: true, result: 'nearest: 156.3 km' }));
         const sent = mockLLM(

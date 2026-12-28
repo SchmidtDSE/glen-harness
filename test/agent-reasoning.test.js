@@ -124,6 +124,16 @@ describe('Agent reasoning extraction', () => {
         expect(lastAssistant.reasoning_content).toBeUndefined();
         expect(lastAssistant.content).toBe('Answer.');
     });
+
+    it('reads and strips a `reasoning` field, as NRP and OpenRouter name it (glen-harness#61)', () => {
+        const agent = makeAgent();
+        const message = { role: 'assistant', content: 'Answer.', reasoning: 'Weighed A and B.' };
+        expect(agent.extractReasoning(message)).toBe('Weighed A and B.');
+        expect(message).toEqual({ role: 'assistant', content: 'Answer.' });
+        // Both names for one trace: shown once.
+        expect(agent.extractReasoning({ content: '', reasoning: 'Same.', reasoning_content: 'Same.' })).toBe('Same.');
+        expect(agent.extractReasoning({ content: 'Hi', reasoning: null })).toBeNull();
+    });
 });
 
 // Build an agent whose config carries the given per-model + top-level keys.
