@@ -43,6 +43,24 @@ export const CARBON_DASHBOARD_URL = 'https://carbon-api.nrp-nautilus.io/';
 export { renderMarkdown, scrubCredentials, REDACTED_KEYS, resolveExportConfig };
 
 
+/** The most of an answer read out unasked; the whole of it is in the message list. */
+const SPOKEN_CHARS = 600;
+
+/**
+ * An answer as a screen reader is told it: its prose, with a table or code
+ * block named rather than read, cut at a word.
+ */
+export function spokenAnswer(el) {
+    const copy = el.cloneNode(true);
+    copy.querySelectorAll('.answer-actions').forEach(n => n.remove());
+    copy.querySelectorAll('table').forEach(n => { n.textContent = '(table)'; });
+    copy.querySelectorAll('pre').forEach(n => { n.textContent = '(code)'; });
+    const text = [...copy.children].map(n => n.textContent.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' ')
+        || copy.textContent.trim();
+    if (text.length <= SPOKEN_CHARS) return text;
+    return `${text.slice(0, SPOKEN_CHARS).replace(/\s+\S*$/, '')}… The full answer is in the chat.`;
+}
+
 export class ChatUI {
     /**
      * @param {import('../src/agent.js').Agent} agent
@@ -103,6 +121,15 @@ export class ChatUI {
     /* ------------------------------------------------------------------ */
 
     init() {
+        // What a screen reader is told as a turn goes on (_announce). Beside
+        // the message list, not in it, so clearing or hiding the list leaves it.
+        this.liveEl = document.createElement('div');
+        this.liveEl.className = 'chat-live';
+        this.liveEl.setAttribute('role', 'status');
+        this.liveEl.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap';
+        this.messagesEl.after(this.liveEl);
+        if (!this.inputEl.getAttribute('aria-label')) this.inputEl.setAttribute('aria-label', 'Message to the assistant');
+
         // Default placeholder, restored by _syncInputControls when not paused.
         this._defaultPlaceholder = this.inputEl.placeholder;
 
@@ -682,12 +709,15 @@ export class ChatUI {
         const btn = document.createElement('button');
         btn.id = 'auto-approve-btn';
         btn.title = 'Auto-approve tool calls (skip confirmation prompts)';
+        btn.setAttribute('aria-label', 'Auto-approve tool calls');
+        btn.setAttribute('aria-pressed', String(initial));
         btn.textContent = '⚡';
         btn.classList.toggle('active', initial);
 
         btn.addEventListener('click', () => {
             this.agent.autoApprove = !this.agent.autoApprove;
             btn.classList.toggle('active', this.agent.autoApprove);
+            btn.setAttribute('aria-pressed', String(this.agent.autoApprove));
         });
 
         footer.prepend(btn);
@@ -884,6 +914,7 @@ export class ChatUI {
 
         this.addMessage('user', text);
         this.startTurn();
+        this._announce('Working on it.');
         const turnResults = this.currentTurn?.results ?? [];
 
         try {
@@ -896,6 +927,7 @@ export class ChatUI {
                 this.endTurn('done');
                 const answerEl = this.addMarkdown('assistant', response);
                 this._addAnswerActions(answerEl, turnResults);
+                this._announce(answerEl ? spokenAnswer(answerEl) : response);
             } else {
                 this.endTurn('done');
             }
@@ -936,10 +968,13 @@ export class ChatUI {
         if (this.busy) {
             this.sendBtn.textContent = '■';
             this.sendBtn.title = 'Stop';
+            this.sendBtn.setAttribute('aria-label', 'Stop');
         } else if (suspended) {
+            this.sendBtn.removeAttribute('aria-label');
             this.sendBtn.textContent = 'Continue';
             this.sendBtn.title = 'Resume where the agent paused — or type a steer first';
         } else {
+            this.sendBtn.removeAttribute('aria-label');
             this.sendBtn.textContent = 'Send';
             this.sendBtn.title = '';
         }
@@ -1179,6 +1214,7 @@ export class ChatUI {
 
         // Open the row so the user can see what's being proposed.
         row.open = true;
+        this._announce(`Waiting for your approval to run ${namesLabel}.`);
         body.insertAdjacentHTML('beforeend',
             '<div class="tool-approval-buttons">' +
             '<button class="approve-btn approve-yes">▶ Run</button>' +
@@ -1549,7 +1585,17 @@ export class ChatUI {
         el.className = `chat-message ${role}`;
         el.textContent = text;
         this.messagesEl.appendChild(el);
+        if (role !== 'user') this._announce(text);
         this.scrollToBottom();
+    }
+
+    /**
+     * Tell a screen reader something, without moving focus. Called at a turn's
+     * boundaries (started, waiting for approval, answered, stopped, failed)
+     * and not for each step, which would talk over the reader.
+     */
+    _announce(text) {
+        if (this.liveEl) this.liveEl.textContent = String(text ?? '');
     }
 
     /**

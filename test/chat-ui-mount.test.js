@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { ChatUI } from '../ui/chat-ui.js';
 import { buildChatPanel } from '../ui/layout.js';
@@ -62,6 +62,36 @@ describe('ChatUI on a buildChatPanel mount', () => {
         expect(mount.send.classList.contains('stop')).toBe(true);
         mount.send.click();
         expect(aborted).toBe(1);
+    });
+
+    it('tells a screen reader when a turn starts, answers, stops or fails, and names its icon buttons', async () => {
+        const { mount, ui, agent } = mountUI();
+        const said = [];
+        const announce = ui._announce.bind(ui);
+        ui._announce = (t) => { announce(t); said.push(ui.liveEl.textContent); };
+        const ask = async (process) => { said.length = 0; agent.processMessage = process; mount.input.value = 'q'; await ui.handleSend(); return [...said]; };
+
+        expect(ui.liveEl.getAttribute('role')).toBe('status');
+        expect(mount.messages.contains(ui.liveEl)).toBe(false);
+        expect(mount.input.getAttribute('aria-label')).toBe('Message');
+        expect(await ask(async () => {
+            expect(mount.send.getAttribute('aria-label')).toBe('Stop');
+            return { response: 'About **26%**.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```sql\nSELECT 1\n```\n\nDone.' };
+        })).toEqual(['Working on it.', 'About 26%. (table) (code) Done.']);
+        expect(mount.send.hasAttribute('aria-label')).toBe(false);
+        expect((await ask(async () => ({ response: 'word '.repeat(300) }))).at(-1)).toMatch(/word… The full answer is in the chat\.$/);
+        expect((await ask(async () => ({ response: null, cancelled: true }))).at(-1)).toBe('Query cancelled.');
+        const silence = vi.spyOn(console, 'error').mockImplementation(() => {});
+        expect((await ask(async () => { throw new Error('Bad key'); })).at(-1)).toBe('Bad key');
+        silence.mockRestore();
+
+        const auto = mount.footerRight.querySelector('#auto-approve-btn');
+        expect(auto.getAttribute('aria-pressed')).toBe('true');
+        auto.click();
+        expect(auto.getAttribute('aria-pressed')).toBe('false');
+        ui.startTurn();
+        ui.showToolProposal([{ function: { name: 'query', arguments: '{}' } }], '', 1, false);
+        expect(said.at(-1)).toBe('Waiting for your approval to run query.');
     });
 
     it('puts result controls under the answer of a finished turn, and none after a cancelled one', async () => {
