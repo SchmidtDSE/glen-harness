@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { ChatUI } from '../ui/chat-ui.js';
+import { ChatUI, spokenAnswer } from '../ui/chat-ui.js';
 import { buildChatPanel } from '../ui/layout.js';
 import { chatStylesheets } from '../ui/deps.js';
 import { Agent } from '../src/agent.js';
@@ -76,10 +76,16 @@ describe('ChatUI on a buildChatPanel mount', () => {
         expect(mount.input.getAttribute('aria-label')).toBe('Message');
         expect(await ask(async () => {
             expect(mount.send.getAttribute('aria-label')).toBe('Stop');
-            return { response: 'About **26%**.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```sql\nSELECT 1\n```\n\nDone.' };
-        })).toEqual(['Working on it.', 'About 26%. (table) (code) Done.']);
+            return { response: 'About 26%.' };
+        })).toHaveLength(2);
+        expect(said[0]).toBe('Working on it.');
+        // Markdown needs the page's library, so what is said is checked on its HTML.
+        const answer = document.createElement('div');
+        answer.innerHTML = '<p>About <b>26%</b>.</p><table><tr><td>1</td></tr></table><pre>SELECT 1</pre><p>Done.</p><div class="answer-actions">CSV</div>';
+        expect(spokenAnswer(answer)).toBe('About 26%. (table) (code) Done.');
+        answer.innerHTML = `<p>${'word '.repeat(300)}</p>`;
+        expect(spokenAnswer(answer)).toMatch(/word… The full answer is in the chat\.$/);
         expect(mount.send.hasAttribute('aria-label')).toBe(false);
-        expect((await ask(async () => ({ response: 'word '.repeat(300) }))).at(-1)).toMatch(/word… The full answer is in the chat\.$/);
         expect((await ask(async () => ({ response: null, cancelled: true }))).at(-1)).toBe('Query cancelled.');
         const silence = vi.spyOn(console, 'error').mockImplementation(() => {});
         expect((await ask(async () => { throw new Error('Bad key'); })).at(-1)).toBe('Bad key');
