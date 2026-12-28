@@ -47,13 +47,14 @@ const ANNOUNCE = new RegExp(
         + `(?:(?:also|now|quickly|first|just|then|still|go\\s+ahead\\s+and)\\s+)*${ACTIONS}\\b`,
     'i',
 );
-// A reply's closing sentence that opens with such an announcement, whatever
-// the verb (glen-harness#63): "Let me carry them through." with nothing after
-// it promises work that will not happen. Verbs that promise none ("I'll leave
-// it there") are left out.
+// A reply's closing sentence that opens with "Let me", whatever the verb
+// (glen-harness#63): "Let me carry them through." with nothing after it
+// promises work that will not happen. Not "I'll": in the proxy's logs a
+// closing "I'll compute it for whichever you choose" is mostly the end of a
+// question to the user. Verbs that promise nothing are left out too.
 const CLOSING_ANNOUNCE = new RegExp(
-    "^(?:(?:ok(?:ay)?|now|so|next|first|then)\\b,?\\s+)*(?:let me|i(?:'ll| will| am going to|'m going to))\\s+"
-        + '(?!(?:not|never|be|stop|leave|wait|keep|remember|note|assume)\\b)[a-z]',
+    '^(?:(?:ok(?:ay)?|now|so|next|first|then)\\b,?\\s+)*let me\\s+'
+        + '(?!(?:be|stop|leave|wait|keep|note)\\b)[a-z]',
     'i',
 );
 const OFFER = /\b(?:want me to|would you like|should i|shall i|if you(?:'d| would)? like|if you want|if needed|i can|i could|happy to|let me know|can also|tell me|say which|just say|and i(?:'ll| will))\b/i;
@@ -1412,7 +1413,7 @@ export class Agent {
      * the model is about to do, such as "Let me also verify …" or "I'll run a
      * query for …", or null (glen-harness#26). A reply with no tool call
      * cannot do what such a sentence says. As the last thing in the reply, a
-     * sentence that opens with "Let me" or "I'll" counts whatever its verb
+     * sentence that opens with "Let me" counts whatever its verb
      * (glen-harness#63); earlier on, the work may follow it in the text.
      *
      * Offers to the user ("Want me to check…?", "I can verify…", "If you'd
