@@ -150,6 +150,13 @@ describe('repeated successful call (glen-harness#19)', () => {
             expect(result.checkpoint).toBe(true);
         });
 
+        it('sees decimals of any length as one number, as when a threshold keeps shrinking', async () => {
+            const below = (n) => call(`d${n}`, 'query', { sql_query: `SELECT id FROM t WHERE share < 0.${'0'.repeat(n)}1 LIMIT 2` });
+            const { result, runs } = await run([...twelve.slice(0, 8).map(n => below(n - 48)), text('Summary.')], empty);
+            expect(runs).toBe(8);
+            expect(result.checkpoint).toBe(true);
+        });
+
         it('counts them with other calls in between', async () => {
             const replies = twelve.slice(0, 8).flatMap(n => [page(n), call(`s${n}`, 'get_schema', { dataset_id: `d_${n}` })]).slice(0, -1);
             const { result, runs } = await run([...replies, text('Summary.')], async (name) => (name === 'query' ? empty() : { success: true, result: 'columns' }));
