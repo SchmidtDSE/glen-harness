@@ -1014,7 +1014,7 @@ export class Agent {
     }
 
     /**
-     * Whether the endpoint is a trusted proxy host that should receive the
+     * Whether the endpoint is the page's own origin or a trusted proxy host, which should receive the
      * `X-Client` attribution header (#254). Gated because the harness runs in the
      * browser: a custom request header extends the CORS preflight, and a
      * bring-your-own endpoint whose `Access-Control-Allow-Headers` doesn't list
@@ -1026,8 +1026,13 @@ export class Agent {
      * `client_header_hosts` (array of host suffixes).
      */
     _isTrustedProxyHost(endpoint) {
-        let host;
-        try { host = new URL(endpoint).hostname; } catch { return false; }
+        const page = globalThis.location?.href;
+        let url;
+        try { url = new URL(endpoint, page); } catch { return false; }
+        // The page's own origin, such as a relative "/api/llm": no preflight,
+        // so nothing to break (glen#713).
+        if (page && url.origin === new URL(page).origin) return true;
+        const host = url.hostname;
         const suffixes = this.config?.client_header_hosts ?? ['nrp-nautilus.io'];
         return suffixes.some(s => host === s || host.endsWith('.' + s));
     }
