@@ -207,6 +207,9 @@ export class ChatUI {
         // Export-to-HTML button (unless the app opted out)
         this.initExportButton();
 
+        // Clears the conversation, once there is one
+        this.initNewChatButton();
+
         // Optional header/footer links (github, docs, carbon)
         this.initLinks();
 
@@ -866,6 +869,53 @@ export class ChatUI {
     }
 
     /**
+     * The New chat button, first in the footer and shown only once there is a
+     * conversation to clear. It waits for a running turn: Stop ends that first.
+     */
+    initNewChatButton() {
+        const footer = this.footerRightEl;
+        if (!footer) return;
+        const btn = document.createElement('button');
+        btn.id = 'new-chat-btn';
+        btn.type = 'button';
+        btn.textContent = 'New chat';
+        btn.title = 'Clear this conversation and start another';
+        btn.hidden = true;
+        btn.addEventListener('click', () => {
+            if (this.busy || !this.confirmNewChat()) return;
+            this.newChat();
+        });
+        footer.prepend(btn);
+        this._newChatBtn = btn;
+    }
+
+    /** Ask before clearing, as a cleared conversation cannot be brought back. Hosts may override this. */
+    confirmNewChat() {
+        const keep = this.exportConfig?.enabled ? ' To keep a copy, cancel and export it first.' : '';
+        return window.confirm(`Clear this conversation and start a new one?${keep}`);
+    }
+
+    /**
+     * Start a new conversation: the messages, the agent's history and the
+     * record behind the export are cleared and the welcome message is back.
+     * The model, the toggles, a half-typed message and whatever the
+     * conversation changed in the host, such as a map, stay as they are.
+     * @returns {boolean} false while a turn is running
+     */
+    newChat() {
+        if (this.busy) return false;
+        this.agent.clearHistory();
+        this.session = null;
+        this.currentTurn = null;
+        this.messagesEl.replaceChildren();
+        this.renderWelcome();
+        this._syncInputControls();
+        this._announce('New chat.');
+        this.inputEl.focus();
+        return true;
+    }
+
+    /**
      * The row the export button joins, styled as a panel button, or null for
      * the chat footer. Hosts override this.
      * @returns {HTMLElement|null}
@@ -914,6 +964,7 @@ export class ChatUI {
 
         this.addMessage('user', text);
         this.startTurn();
+        this._syncInputControls();   // the conversation has begun
         this._announce('Working on it.');
         const turnResults = this.currentTurn?.results ?? [];
 
@@ -979,6 +1030,10 @@ export class ChatUI {
             this.sendBtn.title = '';
         }
         this.abandonBtn.hidden = !suspended;
+        if (this._newChatBtn) {
+            this._newChatBtn.hidden = !this.session?.turns.length;
+            this._newChatBtn.disabled = this.busy;
+        }
         this.inputEl.placeholder = suspended
             ? 'Press Continue, or type a steer / choice to resume…'
             : this._defaultPlaceholder;
