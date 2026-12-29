@@ -77,6 +77,15 @@ const MAX_REPEAT_SKIPS = 2;
 // Times the same call may return the same result in a row before the turn
 // stops at a checkpoint (#37). High enough for a poll that waits on a job.
 const MAX_SAME_RESULT = 8;
+// Times a lookup may return the same result while only its numbers change
+// before the model is told so, in that result and each one after. It can then
+// still finish its answer before the checkpoint at MAX_SAME_RESULT. Each one,
+// because the note works when it is the last thing read: in a replayed loop a
+// model that had just read it stopped, and one three repeats past it did not.
+const NUDGE_SAME_RESULT = 4;
+const sameResultNote = (n) => `\n\n[Note: the last ${n} calls like this one returned the same result. `
+    + 'Only the numbers in them changed, and changing the numbers again is unlikely to help. Use the results you '
+    + 'already have, try a different query, or give the user your answer.]';
 // A lookup's arguments with every number written as #, so calls that differ
 // only in numbers (LIMIT 5 OFFSET 54, then 55) look alike (#38). Digits inside
 // a name, such as h8 or level_03, stay: another table is another question.
@@ -189,6 +198,8 @@ export class Agent {
         // Waits before retrying a 5xx or network error; one retry per entry (#437).
         this.retryDelaysMs = [15000, 60000];
         this.onCheckpoint = () => { };
+        // A repeating lookup was told so: (tool name, its arguments)
+        this.onRepeatNudge = () => { };
     }
 
     /**
@@ -568,6 +579,12 @@ export class Agent {
                         shapesThisRound.add(shape);
                         lastByShape.set(shape, { result: text, times: n });
                         if (n >= MAX_SAME_RESULT) noProgress = true;
+                        // Only the model's copy: the user sees the result as it came.
+                        if (n >= NUDGE_SAME_RESULT && n < MAX_SAME_RESULT && n !== last.times) {
+                            toolMessages[i].content += sameResultNote(n);
+                            console.info(`[Agent] Told the model that ${tc.function?.name} keeps returning the same result`);
+                            this.onRepeatNudge(tc.function?.name, r.args);
+                        }
                     }
                     const prev = lastResult.get(sig);
                     const times = prev && prev.result === text ? prev.times + 1 : 1;
