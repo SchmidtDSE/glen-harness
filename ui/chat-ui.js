@@ -229,6 +229,9 @@ export class ChatUI {
             this.addMessage('system', `Transient ${reason}. Retrying${when}${count}…`);
         };
 
+        this.agent.onOutage = (waitMs) =>
+            this.addMessage('system', `The data server is not answering. Trying again in ${Math.round(waitMs / 1000)} s…`);
+
         // Render welcome message if configured
         this.renderWelcome();
     }
@@ -969,7 +972,7 @@ export class ChatUI {
         const turnResults = this.currentTurn?.results ?? [];
 
         try {
-            const { response, cancelled } = await this.agent.processMessage(text);
+            const { response, cancelled, accessRefused } = await this.agent.processMessage(text);
 
             if (cancelled) {
                 this.endTurn('cancelled');
@@ -979,6 +982,8 @@ export class ChatUI {
                 const answerEl = this.addMarkdown('assistant', response);
                 this._addAnswerActions(answerEl, turnResults);
                 this._announce(answerEl ? spokenAnswer(answerEl) : response);
+                // a visitor who can give a token of their own is asked for it, as at start
+                if (accessRefused && this._mcpToken) this.enableMcpToken({ authFailed: true, apply: this._mcpToken.apply });
             } else {
                 this.endTurn('done');
             }

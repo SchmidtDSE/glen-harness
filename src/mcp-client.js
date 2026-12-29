@@ -186,11 +186,14 @@ export class MCPClient {
         if (now - this.lastReconnectTime > this.reconnectResetMs) {
             this.reconnectAttempts = 0;
         }
-        this.lastReconnectTime = now;
-
         if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-            throw new Error('MCP server temporarily unavailable. Please try again in a moment.');
+            // Not counted as an attempt: a caller that keeps asking would
+            // otherwise put the end of the quiet period off for ever (#54).
+            const err = new Error('MCP server temporarily unavailable. Please try again in a moment.');
+            err.unavailable = true;
+            throw err;
         }
+        this.lastReconnectTime = now;
 
         this.reconnectAttempts++;
         const delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts - 1), 5000);
