@@ -41,6 +41,18 @@ describe('X-Client attribution header, gated to trusted proxy hosts (#254)', () 
         expect(a._isTrustedProxyHost('not a url')).toBe(false);
     });
 
+    it('sends X-Client to the page\'s own origin, relative or not, whatever hosts are trusted (glen#713)', async () => {
+        vi.stubGlobal('location', { href: 'https://app.example.org/a/map/?x=1' });
+        try {
+            for (const agent of [makeAgent(), makeAgent({ client_header_hosts: ['myproxy.example.com'] })]) {
+                expect((await headersFor(agent, '/api/llm/chat/completions'))['X-Client']).toMatch(/^glen-harness\//);
+                expect((await headersFor(agent, 'https://app.example.org/api/llm'))['X-Client']).toMatch(/^glen-harness\//);
+                expect((await headersFor(agent, 'https://openrouter.ai/api/v1'))['X-Client']).toBeUndefined();
+                expect((await headersFor(agent, '//openrouter.ai/api/v1'))['X-Client']).toBeUndefined();
+            }
+        } finally { vi.unstubAllGlobals(); }
+    });
+
     it('honors a per-deployment client_header_hosts override', async () => {
         const agent = makeAgent({ client_header_hosts: ['myproxy.example.com'] });
         expect((await headersFor(agent, 'https://myproxy.example.com/v1/chat/completions'))['X-Client']).toMatch(/^glen-harness\//);
