@@ -47,6 +47,16 @@ const ANNOUNCE = new RegExp(
         + `(?:(?:also|now|quickly|first|just|then|still|go\\s+ahead\\s+and)\\s+)*${ACTIONS}\\b`,
     'i',
 );
+// A reply's closing sentence that opens with "Let me", whatever the verb
+// (glen-harness#63): "Let me carry them through." with nothing after it
+// promises work that will not happen. Not "I'll": in the proxy's logs a
+// closing "I'll compute it for whichever you choose" is mostly the end of a
+// question to the user. Verbs that promise nothing are left out too.
+const CLOSING_ANNOUNCE = new RegExp(
+    '^(?:(?:ok(?:ay)?|now|so|next|first|then)\\b,?\\s+)*let me\\s+'
+        + '(?!(?:be|stop|leave|wait|keep|note)\\b)[a-z]',
+    'i',
+);
 const OFFER = /\b(?:want me to|would you like|should i|shall i|if you(?:'d| would)? like|if you want|if needed|i can|i could|happy to|let me know|can also|tell me|say which|just say|and i(?:'ll| will))\b/i;
 
 // Tool calls recovered from a reply's text (#288, #295), keyed by that reply.
@@ -356,7 +366,7 @@ export class Agent {
                 this.onThinkingEnd();
             }
             // Surface reasoning before pushing back into the loop. Strips
-            // <think> blocks from content and drops reasoning_content from
+            // <think> blocks from content and drops the reasoning field from
             // the message so it isn't re-sent on subsequent turns.
             const reasoning = this.extractReasoning(message);
             if (reasoning) this.onReasoning(reasoning, iterations);
@@ -1145,21 +1155,24 @@ export class Agent {
     }
 
     /**
-     * Extract reasoning from a model message (mutates: strips reasoning_content
-     * and inline <think> blocks so they don't get re-sent on the next turn).
+     * Extract reasoning from a model message (mutates: strips its reasoning
+     * field and inline <think> blocks so they don't get re-sent on the next turn).
      * Returns the combined reasoning text, or null if none was present.
      *
      * Handles two shapes:
-     *   1. `reasoning_content` field (vLLM/qwen3/DeepSeek thinking-mode template)
+     *   1. A `reasoning_content` field, or `reasoning` as newer vLLM (NRP) and
+     *      OpenRouter name it (glen-harness#61). A message with both under
+     *      one text is read once.
      *   2. Inline <think>...</think> blocks in `content` (qwen3 default, others)
      */
     extractReasoning(message) {
         const parts = [];
 
-        if (typeof message.reasoning_content === 'string' && message.reasoning_content.trim()) {
-            parts.push(message.reasoning_content.trim());
+        for (const field of ['reasoning_content', 'reasoning']) {
+            const text = typeof message[field] === 'string' ? message[field].trim() : '';
+            if (text && !parts.includes(text)) parts.push(text);
+            delete message[field];
         }
-        delete message.reasoning_content;
 
         if (typeof message.content === 'string' && message.content.includes('<think>')) {
             const pattern = /<think>([\s\S]*?)<\/think>/gi;
@@ -1399,7 +1412,9 @@ export class Agent {
      * The sentence in a final answer that announces a check or computation
      * the model is about to do, such as "Let me also verify …" or "I'll run a
      * query for …", or null (glen-harness#26). A reply with no tool call
-     * cannot do what such a sentence says.
+     * cannot do what such a sentence says. As the last thing in the reply, a
+     * sentence that opens with "Let me" counts whatever its verb
+     * (glen-harness#63); earlier on, the work may follow it in the text.
      *
      * Offers to the user ("Want me to check…?", "I can verify…", "If you'd
      * like, I'll run…") and questions are not announcements, and neither is
@@ -1407,14 +1422,18 @@ export class Agent {
      */
     announcedCheck(content) {
         if (!content) return null;
+        // Stands for a code block or quote: not read, but it does come after
+        // the sentence before it.
+        const SKIPPED = '\u0000';
         const text = content
-            .replace(/```[\s\S]*?```/g, ' ')
-            .split('\n').filter(line => !/^\s*>/.test(line)).join('\n');
-        for (const raw of text.split(/(?<=[.!?:])\s+|\n+/)) {
-            const sentence = raw.trim();
-            if (!sentence || sentence.endsWith('?')) continue;
+            .replace(/```[\s\S]*?```/g, `\n${SKIPPED}\n`)
+            .split('\n').map(line => (/^\s*>/.test(line) ? SKIPPED : line)).join('\n');
+        const sentences = text.split(/(?<=[.!?:])\s+|\n+/).map(s => s.trim()).filter(Boolean);
+        for (const [i, sentence] of sentences.entries()) {
+            if (sentence === SKIPPED || sentence.endsWith('?')) continue;
             if (OFFER.test(sentence)) continue;
-            if (ANNOUNCE.test(sentence)) return sentence.length > 160 ? `${sentence.slice(0, 157)}...` : sentence;
+            const closing = i === sentences.length - 1 && CLOSING_ANNOUNCE.test(sentence);
+            if (closing || ANNOUNCE.test(sentence)) return sentence.length > 160 ? `${sentence.slice(0, 157)}...` : sentence;
         }
         return null;
     }
