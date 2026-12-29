@@ -157,6 +157,40 @@ describe('repeated successful call (glen-harness#19)', () => {
             expect(result.checkpoint).toBe(true);
         });
 
+        it('tells the model once, at the 4th, and lets it finish', async () => {
+            const sent = mockLLM(...twelve.slice(0, 6).map(page), text('It is 51%.'));
+            const agent = makeAgent(empty);
+            const shown = [];
+            agent.onToolResults = (rs) => shown.push(...rs.map(x => x.result));
+            agent.onRepeatNudge = vi.fn();
+            const result = await agent.processMessage('how much?');
+
+            expect(result.response).toBe('It is 51%.');
+            expect(result.checkpoint).toBeFalsy();
+            const tools = sent.at(-1).messages.filter(m => m.role === 'tool').map(m => m.content);
+            expect(tools.map(c => c.includes('[Note:'))).toEqual([false, false, false, true, false, false]);
+            expect(tools[3]).toMatch(/^No results found\./);
+            expect(shown).toEqual(Array(6).fill('No results found.'));
+            expect(agent.onRepeatNudge).toHaveBeenCalledOnce();
+            expect(agent.onRepeatNudge).toHaveBeenCalledWith('query', { sql_query: sql(53) });
+        });
+
+        it('puts the note on one result when the 4th comes with others', async () => {
+            const pair = reply({
+                content: null,
+                tool_calls: [53, 54].map(n => ({ id: `p${n}`, type: 'function', function: { name: 'query', arguments: JSON.stringify({ sql_query: sql(n) }) } })),
+            });
+            const sent = mockLLM(...twelve.slice(0, 3).map(page), pair, text('Done.'));
+            await makeAgent(empty).processMessage('how much?');
+            expect(sent.at(-1).messages.filter(m => m.role === 'tool' && m.content.includes('[Note:'))).toHaveLength(1);
+        });
+
+        it('says nothing while paging returns different rows', async () => {
+            const sent = mockLLM(...twelve.map(page), text('Done.'));
+            await makeAgent(async (_n, a) => ({ success: true, result: `rows of ${a.sql_query}` })).processMessage('list them');
+            expect(JSON.stringify(sent.at(-1).messages)).not.toContain('[Note:');
+        });
+
         it('counts them with other calls in between', async () => {
             const replies = twelve.slice(0, 8).flatMap(n => [page(n), call(`s${n}`, 'get_schema', { dataset_id: `d_${n}` })]).slice(0, -1);
             const { result, runs } = await run([...replies, text('Summary.')], async (name) => (name === 'query' ? empty() : { success: true, result: 'columns' }));
