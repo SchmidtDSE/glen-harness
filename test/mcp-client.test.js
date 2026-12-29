@@ -155,6 +155,15 @@ describe('MCPClient ensureConnected and reconnect', () => {
         await expect(c.reconnect()).rejects.toThrow(/temporarily unavailable/i);
     });
 
+    it('a caller that keeps asking does not put the end of the cooldown off (glen-harness#54)', async () => {
+        const c = new MCPClient('https://x/mcp');
+        const last = Date.now() - 1000;
+        c.reconnectAttempts = c.maxReconnectAttempts;
+        c.lastReconnectTime = last;
+        await expect(c.reconnect()).rejects.toMatchObject({ unavailable: true });
+        expect(c.lastReconnectTime).toBe(last);
+    });
+
     it('does not latch permanently — after the cooldown window a fresh reconnect is attempted', async () => {
         vi.useFakeTimers();
         try {

@@ -16,6 +16,7 @@
  */
 
 import { isFailedToolResult, METADATA_TOOLS } from './tool-registry.js';
+import { failureKind } from './tool-failure.js';
 
 // The pinned ref the harness was loaded from lives in the module URL itself
 // (…/glen-harness@v0.1.0/src/agent.js), so it identifies the exact build with
@@ -143,6 +144,14 @@ const HISTORY_MAX_MESSAGES = 100;
 // time (glen-harness#50). Override with `max_concurrent_tools` in the config.
 const MAX_CONCURRENT_TOOLS = 4;
 
+// How long the agent waits after a round in which the server or network failed
+// every call, before the model may try again (glen-harness#54). A call that
+// itself took longer has waited enough. Override with `outage_wait_ms`.
+const OUTAGE_WAIT_MS = 10000;
+// A failed call that took this long was too slow, or the server hung: sending
+// it again unchanged would only cost the same wait again (SchmidtDSE/glen#419).
+const SLOW_CALL_MS = 60000;
+
 export class Agent {
     /**
      * @param {Object} config
@@ -200,6 +209,8 @@ export class Agent {
         this.onCheckpoint = () => { };
         // A repeating lookup was told so: (tool name, its arguments)
         this.onRepeatNudge = () => { };
+        // The data server failed every call of a round; the agent waits this many ms
+        this.onOutage = () => { };
     }
 
     /**
@@ -341,6 +352,9 @@ export class Agent {
         // the last all-failed round and how many times it has repeated since.
         let repeatedFailureStreak = 0;
         let lastFailedRoundSig = null;
+        // Rounds in a row in which every call failed because of the server or
+        // the network, whatever the calls were (glen-harness#54).
+        let outageStreak = 0;
         // Repeated-success short-circuit (glen-harness#19, #37). A call to a
         // lookup tool (REPEAT_SKIP_TOOLS) that already succeeded with the same
         // arguments in this turn is not run again: its result is in context.
@@ -555,7 +569,13 @@ export class Agent {
                 // the identical call(s) that just failed, and every call failed
                 // again, the model is stuck. Steer it once; if it still repeats,
                 // checkpoint instead of looping to the localOnlyStreak cap.
-                const roundFailed = results.length > 0 && results.every(r => this._isFailedResult(r));
+                // Failures of the server or the network are not the call's, and
+                // are handled below.
+                const allFailed = results.length > 0 && results.every(r => this._isFailedResult(r));
+                const kinds = allFailed ? results.map(failureKind) : [];
+                const outage = allFailed && kinds.every(k => k === 'transient');
+                outageStreak = outage ? outageStreak + 1 : 0;
+                const roundFailed = allFailed && !outage;
                 repeatedFailureStreak = (roundFailed && roundSig === lastFailedRoundSig)
                     ? repeatedFailureStreak + 1
                     : 0;
@@ -595,6 +615,23 @@ export class Agent {
                     console.info('[Agent] The same call, or one that differs only in numbers, returned the same result '
                         + `${MAX_SAME_RESULT} times; stopping at a checkpoint`);
                     return await this._checkpoint(endpoint, modelConfig, turn, iterations);
+                }
+                if (kinds.includes('auth')) return this._accessRefused(turn);
+                const slow = outage && results.some(r => r.ms >= SLOW_CALL_MS);
+                if (outageStreak >= 2) {
+                    return await this._checkpoint(endpoint, modelConfig, turn, iterations, { outage: slow ? 'slow' : 'down' });
+                }
+                if (outage) {
+                    const wait = this.config?.outage_wait_ms ?? OUTAGE_WAIT_MS;
+                    if (!results.some(r => r.ms >= wait)) {
+                        this.onOutage(wait);
+                        await this._waitBeforeRetry(wait);
+                    }
+                    turnMessages.push(harnessPrompt(slow
+                        ? 'That call got no answer in the time allowed. If you rewrite it to run faster, it must still compute '
+                            + 'the same quantity. If you change the method, say so in your answer.'
+                        : 'The data server or the network failed, not your call. Send the same call once more, unchanged.'));
+                    continue;
                 }
                 if (repeatedFailureStreak === 1) {
                     const errText = (results.find(r => this._isFailedResult(r))?.result || '').slice(0, 300);
@@ -716,6 +753,19 @@ export class Agent {
     }
 
     /**
+     * End a turn whose calls the data server refused for their credentials
+     * (401 or 403): no other call would work, so the model is not asked.
+     */
+    _accessRefused(turn) {
+        const response = 'The data server refused access, so I cannot run queries now. This is a problem with '
+            + 'the app\'s access to its data, not with your question. Please tell the people who run the app.';
+        turn.turnMessages.push({ role: 'assistant', content: response });
+        this._keepTurn(turn);
+        this.suspendedTurn = null;
+        return { response, sqlQueries: turn.sqlQueries, cancelled: false, accessRefused: true };
+    }
+
+    /**
      * End a turn whose response stopped at the output limit. A text answer is
      * returned with a note that it was cut off; a response that was cut off
      * mid tool call, or before any text (reasoning ran out the budget), throws
@@ -752,15 +802,25 @@ export class Agent {
      * Pause the turn at a checkpoint: make one no-tools LLM call to produce a
      * human-readable progress report, persist the in-flight turn so the next
      * user message resumes it, and emit onCheckpoint. Returns a result the UI
-     * renders as a checkpoint (summary + Continue), not an error.
+     * renders as a checkpoint (summary + Continue), not an error. With
+     * `outage` ('down' or 'slow') it says that the data server did not answer.
      */
-    async _checkpoint(endpoint, modelConfig, turn, iterations) {
+    async _checkpoint(endpoint, modelConfig, turn, iterations, { outage = null } = {}) {
         const { turnMessages, sqlQueries } = turn;
-        const fallbackSummary = `I've run ${iterations} data queries so far and paused to check in. `
+        const fallbackSummary = outage
+            ? 'The data server is not answering, so I have paused. Your question is kept: continue in a few minutes to try again.'
+            : `I've run ${iterations} data queries so far and paused to check in. `
             + `Let me know if you'd like me to continue.`;
 
-        turnMessages.push(harnessPrompt(
-            `You have reached a checkpoint after ${iterations} data ${iterations === 1 ? 'query' : 'queries'}. `
+        turnMessages.push(harnessPrompt(outage
+            ? (outage === 'slow'
+                ? 'The data server again gave no answer in the time allowed, so this turn is paused. Tell the user that the query '
+                    + 'did not finish: it may be too large, or the server may be busy. They can continue to try again. '
+                : 'The data server failed again, so this turn is paused. Tell the user that the data server is not answering, '
+                    + 'which is not a problem with their question, and that they can continue in a few minutes. ')
+                + 'Give any findings '
+                + 'you already have, and only numbers that a tool result contains.'
+            : `You have reached a checkpoint after ${iterations} data ${iterations === 1 ? 'query' : 'queries'}. `
                 + `Summarize for the user what you have done so far, the key findings, and what remains to be done. `
                 + `Then offer to continue.`,
         ));

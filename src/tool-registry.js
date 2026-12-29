@@ -16,6 +16,8 @@
  * developed before it moved here, unless another repo is named.
  */
 
+import { errorKind } from './tool-failure.js';
+
 /**
  * The argument names a tool call's SQL can arrive under, in order of
  * preference. One list, because four call sites each kept their own and
@@ -345,6 +347,7 @@ export class ToolRegistry {
         }
 
         let result;
+        let sent = false;   // the call went out, so an error is the server's or the network's
         const t0 = Date.now();
         try {
             if (tool.source === 'local') {
@@ -358,6 +361,7 @@ export class ToolRegistry {
             } else {
                 // Remote MCP tool
                 const finalArgs = tool.argsRewriter ? tool.argsRewriter(tool.name, args) : args;
+                sent = true;
                 const raw = await tool.mcpClient.callTool(tool.name, finalArgs);
                 result = {
                     success: true,
@@ -375,6 +379,7 @@ export class ToolRegistry {
                 name,
                 result: `Error executing ${name}: ${error.message}`,
                 source: 'error',
+                failure: sent ? errorKind(error) : 'call',
                 ms: Date.now() - t0,
                 ...(tool.mcpClient?.serverUrl ? { server: tool.mcpClient.serverUrl } : {}),
             };
