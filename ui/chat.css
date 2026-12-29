@@ -907,6 +907,30 @@ details[open]>.query-summary-btn::before {
     cursor: not-allowed;
 }
 
+/* ── New chat ───────────────────────────────────────────── */
+
+#new-chat-btn {
+    background: none;
+    border: 1px solid currentColor;
+    border-radius: 4px;
+    color: inherit;
+    font: inherit;
+    font-size: 11px;
+    line-height: 1.4;
+    padding: 2px 8px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+#new-chat-btn[hidden] {
+    display: none;
+}
+
+#new-chat-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
 /* ── Auto-approve toggle ────────────────────────────────── */
 
 #auto-approve-btn {

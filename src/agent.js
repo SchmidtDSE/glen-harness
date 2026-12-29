@@ -1672,12 +1672,13 @@ export class Agent {
     }
 
     /**
-     * Clear conversation history. Also drops the registry's idempotent-read
+     * Clear conversation history, with any paused turn. Also drops the registry's idempotent-read
      * memo cache (#281) so a fresh conversation re-fetches metadata rather than
      * serving results cached during the previous one.
      */
     clearHistory() {
         this.messages = [];
+        this.suspendedTurn = null;
         this.toolRegistry?.clearMemo?.();
     }
 }
