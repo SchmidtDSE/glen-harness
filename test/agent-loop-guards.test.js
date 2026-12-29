@@ -157,7 +157,7 @@ describe('repeated successful call (glen-harness#19)', () => {
             expect(result.checkpoint).toBe(true);
         });
 
-        it('tells the model once, at the 4th, and lets it finish', async () => {
+        it('tells the model from the 4th on, and lets it finish', async () => {
             const sent = mockLLM(...twelve.slice(0, 6).map(page), text('It is 51%.'));
             const agent = makeAgent(empty);
             const shown = [];
@@ -168,11 +168,11 @@ describe('repeated successful call (glen-harness#19)', () => {
             expect(result.response).toBe('It is 51%.');
             expect(result.checkpoint).toBeFalsy();
             const tools = sent.at(-1).messages.filter(m => m.role === 'tool').map(m => m.content);
-            expect(tools.map(c => c.includes('[Note:'))).toEqual([false, false, false, true, false, false]);
-            expect(tools[3]).toMatch(/^No results found\./);
+            expect(tools.map(c => c.includes('[Note:'))).toEqual([false, false, false, true, true, true]);
+            expect(tools[3]).toMatch(/^No results found\.\n\n\[Note: the last 4 calls/);
+            expect(tools[5]).toContain('the last 6 calls');
             expect(shown).toEqual(Array(6).fill('No results found.'));
-            expect(agent.onRepeatNudge).toHaveBeenCalledOnce();
-            expect(agent.onRepeatNudge).toHaveBeenCalledWith('query', { sql_query: sql(53) });
+            expect(agent.onRepeatNudge.mock.calls).toEqual([53, 54, 55].map(n => ['query', { sql_query: sql(n) }]));
         });
 
         it('puts the note on one result when the 4th comes with others', async () => {

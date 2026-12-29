@@ -78,10 +78,12 @@ const MAX_REPEAT_SKIPS = 2;
 // stops at a checkpoint (#37). High enough for a poll that waits on a job.
 const MAX_SAME_RESULT = 8;
 // Times a lookup may return the same result while only its numbers change
-// before the model is told so, once, in that result. It can then still finish
-// its answer before the checkpoint at MAX_SAME_RESULT.
+// before the model is told so, in that result and each one after. It can then
+// still finish its answer before the checkpoint at MAX_SAME_RESULT. Each one,
+// because the note works when it is the last thing read: in a replayed loop a
+// model that had just read it stopped, and one three repeats past it did not.
 const NUDGE_SAME_RESULT = 4;
-const SAME_RESULT_NOTE = `\n\n[Note: the last ${NUDGE_SAME_RESULT} calls like this one returned the same result. `
+const sameResultNote = (n) => `\n\n[Note: the last ${n} calls like this one returned the same result. `
     + 'Only the numbers in them changed, and changing the numbers again is unlikely to help. Use the results you '
     + 'already have, try a different query, or give the user your answer.]';
 // A lookup's arguments with every number written as #, so calls that differ
@@ -578,8 +580,8 @@ export class Agent {
                         lastByShape.set(shape, { result: text, times: n });
                         if (n >= MAX_SAME_RESULT) noProgress = true;
                         // Only the model's copy: the user sees the result as it came.
-                        if (n === NUDGE_SAME_RESULT && n !== last.times) {
-                            toolMessages[i].content += SAME_RESULT_NOTE;
+                        if (n >= NUDGE_SAME_RESULT && n < MAX_SAME_RESULT && n !== last.times) {
+                            toolMessages[i].content += sameResultNote(n);
                             console.info(`[Agent] Told the model that ${tc.function?.name} keeps returning the same result`);
                             this.onRepeatNudge(tc.function?.name, r.args);
                         }
