@@ -77,6 +77,17 @@ const MAX_REPEAT_SKIPS = 2;
 // Times the same call may return the same result in a row before the turn
 // stops at a checkpoint (#37). High enough for a poll that waits on a job.
 const MAX_SAME_RESULT = 8;
+// A lookup's arguments with every number written as #, so calls that differ
+// only in numbers (LIMIT 5 OFFSET 54, then 55) look alike (#38). Digits inside
+// a name, such as h8 or level_03, stay: another table is another question.
+// Null for SQL that writes: writing a table in numbered chunks returns the
+// same "Command executed successfully." each time and is progress.
+const lookupShape = (tc) => {
+    const args = tc.function?.arguments;
+    const text = (typeof args === 'string' ? args : JSON.stringify(args ?? {})).replace(/\\[nrt]/g, ' ');
+    if (/\b(?:COPY|CREATE|INSERT)\b/i.test(text)) return null;
+    return `${tc.function?.name} ${text.replace(/\b\d+(?:\.\d+)?\b/g, '#')}`;
+};
 
 // Messages the harness adds within a turn to steer the model (a re-prompt
 // after an unparseable call or a repeated failure, the checkpoint request).
@@ -325,9 +336,15 @@ export class Agent {
         // That catches cycles such as A, B, A, B, not only back-to-back
         // repeats. After MAX_REPEAT_SKIPS skips the turn checkpoints. Any other
         // tool runs, but the same call returning the same result
-        // MAX_SAME_RESULT times in a row checkpoints too.
+        // MAX_SAME_RESULT times in a row checkpoints too. So does a lookup
+        // that keeps returning the same result while only the numbers in its
+        // arguments change (#38: one empty query sent 965 times, its OFFSET
+        // raised by one each time). Paging returns different rows, so it goes
+        // on. A failed lookup does not count: the server may be down. Calls in
+        // one round count once, as the model had not seen their results.
         const succeeded = new Set();          // call signatures that succeeded this turn
         const lastResult = new Map();         // call signature -> { result, times }
+        const lastByShape = new Map();        // lookup shape -> { result, times }
         let repeatSkips = 0;
         const skipTools = new Set(this.config?.repeat_skip_tools ?? REPEAT_SKIP_TOOLS);
         // Empty-reply retries this turn (glen-harness#25): a reply with no text
@@ -536,18 +553,29 @@ export class Agent {
                 // Remember which calls succeeded, and stop a call that keeps
                 // returning the same result (#37).
                 let noProgress = false;
+                const shapesThisRound = new Set();
                 calls.forEach((tc, i) => {
                     const sig = callSig(tc);
                     const r = results[i];
-                    if (r && !this._isFailedResult(r)) succeeded.add(sig);
+                    const ok = r && !this._isFailedResult(r);
+                    if (ok) succeeded.add(sig);
                     const text = typeof r?.result === 'string' ? r.result : JSON.stringify(r?.result ?? '');
+                    const shape = ok && skipTools.has(tc.function?.name) ? lookupShape(tc) : null;
+                    if (shape) {
+                        const last = lastByShape.get(shape);
+                        const same = last?.result === text;
+                        const n = !same ? 1 : last.times + (shapesThisRound.has(shape) ? 0 : 1);
+                        shapesThisRound.add(shape);
+                        lastByShape.set(shape, { result: text, times: n });
+                        if (n >= MAX_SAME_RESULT) noProgress = true;
+                    }
                     const prev = lastResult.get(sig);
                     const times = prev && prev.result === text ? prev.times + 1 : 1;
                     lastResult.set(sig, { result: text, times });
                     if (times >= MAX_SAME_RESULT) noProgress = true;
                 });
                 if (noProgress) {
-                    console.info('[Agent] The same call returned the same result '
+                    console.info('[Agent] The same call, or one that differs only in numbers, returned the same result '
                         + `${MAX_SAME_RESULT} times; stopping at a checkpoint`);
                     return await this._checkpoint(endpoint, modelConfig, turn, iterations);
                 }

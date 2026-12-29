@@ -132,6 +132,75 @@ describe('repeated successful call (glen-harness#19)', () => {
         expect(result.checkpoint).toBe(true);
     });
 
+    describe('a lookup that changes only its numbers (#38)', () => {
+        const sql = (n) => `SELECT id\nFROM read_parquet('s3://b/level_03.parquet')\nWHERE a > 500000 AND a < 508970.7\nLIMIT 5 OFFSET\n${n}`;
+        const page = (n) => call(`q${n}`, 'query', { sql_query: sql(n) });
+        const run = async (replies, execute) => {
+            const fn = vi.fn(execute);
+            mockLLM(...replies);
+            const result = await makeAgent(fn).processMessage('how much?');
+            return { result, runs: fn.mock.calls.length };
+        };
+        const twelve = Array.from({ length: 12 }, (_, i) => i + 50);
+        const empty = async () => ({ success: true, result: 'No results found.' });
+
+        it('checkpoints after the same result 8 times', async () => {
+            const { result, runs } = await run([...twelve.slice(0, 8).map(page), text('Summary: no more rows.')], empty);
+            expect(runs).toBe(8);
+            expect(result.checkpoint).toBe(true);
+        });
+
+        it('counts them with other calls in between', async () => {
+            const replies = twelve.slice(0, 8).flatMap(n => [page(n), call(`s${n}`, 'get_schema', { dataset_id: `d_${n}` })]).slice(0, -1);
+            const { result, runs } = await run([...replies, text('Summary.')], async (name) => (name === 'query' ? empty() : { success: true, result: 'columns' }));
+            expect(runs).toBe(15);
+            expect(result.checkpoint).toBe(true);
+        });
+
+        it('leaves paging alone, which returns different rows', async () => {
+            const { result, runs } = await run([...twelve.map(page), text('Done.')], async (_n, a) => ({ success: true, result: `rows of ${a.sql_query}` }));
+            expect(runs).toBe(12);
+            expect(result.checkpoint).toBeFalsy();
+        });
+
+        it('leaves alone the same empty result from different tables or words', async () => {
+            const other = twelve.map(n => call(`t${n}`, 'query', { sql_query: `SELECT 1 FROM level_${n}` }));
+            const { result, runs } = await run([...other, text('Not there.')], empty);
+            expect(runs).toBe(12);
+            expect(result.checkpoint).toBeFalsy();
+        });
+
+        it('does not count failed calls, as when pinging a server that is down', async () => {
+            const { result, runs } = await run([...twelve.map(page), text('The server is down.')], async () => ({ success: false, result: 'Error executing query: unavailable' }));
+            expect(runs).toBe(12);
+            expect(result.checkpoint).toBeFalsy();
+        });
+
+        it('does not count writing a table in numbered chunks', async () => {
+            const chunk = (n) => call(`w${n}`, 'query', { sql_query: `-- one chunk\nCOPY (SELECT * FROM t WHERE chunk = ${n}) TO 's3://out/union-${n}.parquet'` });
+            const { result, runs } = await run([...twelve.map(chunk), text('Written.')], async () => ({ success: true, result: 'Command executed successfully.' }));
+            expect(runs).toBe(12);
+            expect(result.checkpoint).toBeFalsy();
+        });
+
+        it('counts calls sent together once', async () => {
+            const together = reply({
+                content: null,
+                tool_calls: twelve.map(n => ({ id: `p${n}`, type: 'function', function: { name: 'query', arguments: JSON.stringify({ sql_query: sql(n) }) } })),
+            });
+            const { result, runs } = await run([together, text('None of them.')], empty);
+            expect(runs).toBe(12);
+            expect(result.checkpoint).toBeFalsy();
+        });
+
+        it('leaves a tool outside the lookup list alone, whose numbers do something', async () => {
+            const fly = twelve.map(n => call(`f${n}`, 'fly_to', { zoom: n }));
+            const { result, runs } = await run([...fly, text('Flown.')], async () => ({ success: true, result: '{"success":true}' }));
+            expect(runs).toBe(12);
+            expect(result.checkpoint).toBeFalsy();
+        });
+    });
+
     it('takes the list of lookup tools from repeat_skip_tools', async () => {
         const execute = vi.fn(async () => ({ success: true, result: 'ok' }));
         mockLLM(call('c1'), call('c2'), text('done'));
