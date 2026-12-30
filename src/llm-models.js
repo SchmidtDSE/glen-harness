@@ -32,7 +32,7 @@ export const DEFAULT_USER_ENDPOINT = 'https://openrouter.ai/api/v1';
  * has no default, and the user picks from its suggestions.
  */
 export const DEFAULT_USER_MODELS = {
-    'openrouter.ai': 'deepseek/deepseek-v4.1-flash-1017',
+    'openrouter.ai': 'deepseek/deepseek-v4.1-flash-1214',
 };
 
 /** The default model for an endpoint, or null when the harness knows none. */

@@ -42,11 +42,11 @@ describe('ChatUI settings panel: model id (#443)', () => {
         const ui = makeUI();
         ui.showSettingsPanel();
         expect(panel().querySelector('#settings-model').value).toBe('old');
-        expect(panel().querySelector('#settings-model').placeholder).toBe('deepseek/deepseek-v4.1-flash-1017 (default)');
+        expect(panel().querySelector('#settings-model').placeholder).toBe('deepseek/deepseek-v4.1-flash-1214 (default)');
         set('#settings-model', '');
         save();
         expect(localStorage.getItem('geo-agent-model')).toBeNull();
-        expect([...ui.modelSelector.options].map(o => o.value)).toEqual(['deepseek/deepseek-v4.1-flash-1017']);
+        expect([...ui.modelSelector.options].map(o => o.value)).toEqual(['deepseek/deepseek-v4.1-flash-1214']);
     });
 
     it('sets the history limit from the chosen model\'s context window (#30)', async () => {
