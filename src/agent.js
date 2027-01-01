@@ -67,6 +67,17 @@ const OFFER = /\b(?:want me to|would you like|should i|shall i|if you(?:'d| woul
 // can see.
 const RECOVERED_CALLS = new WeakMap();
 
+/** The fields a provider may put a reply's reasoning in. */
+const REASONING_FIELDS = ['reasoning_content', 'reasoning'];
+
+/**
+ * A reply's reasoning as it arrived, by field name, for a model with
+ * `replay_reasoning` (glen-harness#76). Kept beside the message, which the
+ * chat and history read without it. History copies each message when the turn
+ * ends, so nothing here is sent after that.
+ */
+const REPLAYED_REASONING = new WeakMap();
+
 // Tools whose result for the same arguments cannot change within a turn: SQL
 // and metadata lookups. A repeat of one that already succeeded in the turn is
 // not run again (glen-harness#19, #37). Other tools, such as a poll for a
@@ -410,6 +421,7 @@ export class Agent {
             // Surface reasoning before pushing back into the loop. Strips
             // <think> blocks from content and drops the reasoning field from
             // the message so it isn't re-sent on subsequent turns.
+            if (modelConfig.replay_reasoning === true) this._keepReasoning(message);
             const reasoning = this.extractReasoning(message);
             if (reasoning) this.onReasoning(reasoning, iterations);
 
@@ -1122,7 +1134,7 @@ export class Agent {
     async callLLM(endpoint, modelConfig, messages, tools) {
         const payload = {
             model: this.selectedModel,
-            messages: this._applyPromptCache(messages, modelConfig),
+            messages: this._applyPromptCache(this._withReasoning(messages, modelConfig), modelConfig),
             tools: tools.length > 0 ? tools : undefined,
             tool_choice: tools.length > 0 ? 'auto' : 'none',
             user: this.sessionId,
@@ -1264,6 +1276,23 @@ export class Agent {
         return false;
     }
 
+    /** Remember a reply's reasoning fields before extractReasoning removes them. */
+    _keepReasoning(message) {
+        const kept = Object.fromEntries(REASONING_FIELDS
+            .filter(f => typeof message[f] === 'string' && message[f].trim())
+            .map(f => [f, message[f]]));
+        if (Object.keys(kept).length > 0) REPLAYED_REASONING.set(message, kept);
+    }
+
+    /**
+     * The messages to send, with this turn's reasoning put back under the
+     * names it arrived in, for a model with `replay_reasoning` (glen-harness#76).
+     */
+    _withReasoning(messages, modelConfig) {
+        if (modelConfig?.replay_reasoning !== true) return messages;
+        return messages.map(m => (REPLAYED_REASONING.has(m) ? { ...m, ...REPLAYED_REASONING.get(m) } : m));
+    }
+
     /**
      * Extract reasoning from a model message (mutates: strips its reasoning
      * field and inline <think> blocks so they don't get re-sent on the next turn).
@@ -1278,7 +1307,7 @@ export class Agent {
     extractReasoning(message) {
         const parts = [];
 
-        for (const field of ['reasoning_content', 'reasoning']) {
+        for (const field of REASONING_FIELDS) {
             const text = typeof message[field] === 'string' ? message[field].trim() : '';
             if (text && !parts.includes(text)) parts.push(text);
             delete message[field];

@@ -308,3 +308,41 @@ describe('Agent reasoning level (#23)', () => {
         expect('reasoning_level' in bodies[1]).toBe(false);
     });
 });
+
+describe('replaying reasoning within a turn (glen-harness#76)', () => {
+    let originalFetch;
+    beforeEach(() => { originalFetch = global.fetch; });
+    afterEach(() => { global.fetch = originalFetch; vi.restoreAllMocks(); });
+
+    /** Two tool rounds and an answer, then a second question; returns each request's messages. */
+    async function run(field, settings) {
+        const registry = { ...stubToolRegistry, getToolsForLLM: () => [{ type: 'function', function: { name: 'look' } }], execute: async () => ({ success: true, result: 'ok' }) };
+        const agent = new Agent({ llm_models: [{ value: 'm', endpoint: 'https://x/v1', api_key: 'k', ...settings }] }, registry);
+        const call = (n) => ({ role: 'assistant', content: null, [field]: ` step ${n}\n`, tool_calls: [{ id: `c${n}`, type: 'function', function: { name: 'look', arguments: `{"n":${n}}` } }] });
+        const replies = [call(1), call(2), { role: 'assistant', content: 'Done.', [field]: 'wrap up' }, { role: 'assistant', content: 'Again.' }];
+        const sent = [];
+        const shown = [];
+        agent.onReasoning = (t) => shown.push(t);
+        global.fetch = vi.fn(async (_url, init) => { sent.push(JSON.parse(init.body).messages); return okResponse(replies.shift()); });
+        await agent.processMessage('first');
+        await agent.processMessage('second');
+        return { sent, shown, agent };
+    }
+    const reasoningIn = (messages) => messages.map(m => [m.reasoning, m.reasoning_content]).flat().filter(Boolean);
+
+    it.each(['reasoning', 'reasoning_content'])('sends `%s` back as it arrived until the turn ends, and still shows it', async (field) => {
+        const { sent, shown, agent } = await run(field, { replay_reasoning: true });
+        expect(sent).toHaveLength(4);
+        expect(sent[1].filter(m => m.role === 'assistant').map(m => m[field])).toEqual([' step 1\n']);
+        expect(sent[2].filter(m => m.role === 'assistant').map(m => m[field])).toEqual([' step 1\n', ' step 2\n']);
+        expect(reasoningIn(sent[2])).toHaveLength(2);
+        expect(reasoningIn(sent[3])).toEqual([]);
+        expect(shown).toEqual(['step 1', 'step 2', 'wrap up']);
+        expect(reasoningIn(agent.messages)).toEqual([]);
+    });
+
+    it('sends none without the setting', async () => {
+        const { sent } = await run('reasoning', {});
+        expect(sent.flatMap(reasoningIn)).toEqual([]);
+    });
+});
