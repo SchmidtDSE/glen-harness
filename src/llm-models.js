@@ -27,12 +27,14 @@ export const DEFAULT_USER_ENDPOINT = 'https://openrouter.ai/api/v1';
 /**
  * The model a bring-your-own-key user starts on, per endpoint host, when they
  * have not named one (glen-harness#30). Apps name no models (glen#542), so the
- * harness keeps this one default per known endpoint: a model the benchmark
- * tests. Update it in a release as models change. An endpoint not listed here
- * has no default, and the user picks from its suggestions.
+ * harness keeps this one default per known endpoint. Use an id that follows a
+ * model line to its latest release, never a dated checkpoint: apps would stay
+ * on a stale one until they take a new harness release (glen-harness#75). An
+ * endpoint not listed here has no default, and the user picks from its
+ * suggestions. OpenRouter marks such ids with a leading `~`.
  */
 export const DEFAULT_USER_MODELS = {
-    'openrouter.ai': 'deepseek/deepseek-v4.1-flash-1214',
+    'openrouter.ai': '~deepseek/deepseek-flash-latest',
 };
 
 /** The default model for an endpoint, or null when the harness knows none. */
