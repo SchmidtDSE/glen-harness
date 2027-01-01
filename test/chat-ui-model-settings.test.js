@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { ChatUI } from '../ui/chat-ui.js';
+import { DEFAULT_USER_MODELS } from '../src/llm-models.js';
 
 /** glen#443: the bring-your-own-key panel saves a model id next to the key. */
 function makeUI(llm = { models: [{ value: 'a', label: 'A' }] }) {
@@ -42,11 +43,11 @@ describe('ChatUI settings panel: model id (#443)', () => {
         const ui = makeUI();
         ui.showSettingsPanel();
         expect(panel().querySelector('#settings-model').value).toBe('old');
-        expect(panel().querySelector('#settings-model').placeholder).toBe('deepseek/deepseek-v4.1-flash-1214 (default)');
+        expect(panel().querySelector('#settings-model').placeholder).toBe(`${DEFAULT_USER_MODELS['openrouter.ai']} (default)`);
         set('#settings-model', '');
         save();
         expect(localStorage.getItem('geo-agent-model')).toBeNull();
-        expect([...ui.modelSelector.options].map(o => o.value)).toEqual(['deepseek/deepseek-v4.1-flash-1214']);
+        expect([...ui.modelSelector.options].map(o => o.value)).toEqual([DEFAULT_USER_MODELS['openrouter.ai']]);
     });
 
     it('sets the history limit from the chosen model\'s context window (#30)', async () => {
