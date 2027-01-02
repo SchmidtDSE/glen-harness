@@ -86,6 +86,33 @@ export function isFailedToolResult(r) {
     return /^\s*(SQL\s+)?Error\b/.test(s) || /"success"\s*:\s*false/.test(s);
 }
 
+/**
+ * What a remote tool's listing says of it in the session export
+ * (glen-harness#22). A server marks a tool whose calls a reader would want to
+ * run again, and the export then gives R and Python code for them:
+ *
+ *   "_meta": { "glen/export": { "call": true, "poll": {
+ *       "tool": "get_sdm_result", "id": "run_id", "args": { "wait_seconds": 60 } } } }
+ *
+ * `poll` is for a tool that may answer `{"status": "running"}`: the tool to
+ * ask for the result, the field of the answer that names the run (also that
+ * tool's argument), and any other arguments, as single values.
+ *
+ * @param {object} tool - one entry of `tools/list`
+ * @returns {{poll?: {tool: string, id: string, args: object}}|null}
+ */
+export function exportMark(tool) {
+    const mark = tool?._meta?.['glen/export'];
+    if (mark?.call !== true) return null;
+    const p = mark.poll;
+    if (typeof p?.tool !== 'string' || typeof p?.id !== 'string') return {};
+    // the id goes into a comment in the code, so it must be a plain name
+    if (!/^\w+$/.test(p.id)) return {};
+    const args = Object.fromEntries(Object.entries(p.args || {})
+        .filter(([k, v]) => k !== p.id && ['string', 'number', 'boolean'].includes(typeof v)));
+    return { poll: { tool: p.tool, id: p.id, args } };
+}
+
 // Idempotent read tools whose result is a pure function of their args for the
 // life of a session. Memoizing these (#281) skips duplicate round-trips *and*
 // keeps repeated calls from re-growing the message suffix with byte-identical
@@ -218,6 +245,7 @@ export class ToolRegistry {
                 mcpClient,
                 argsRewriter,
                 rank,
+                exportCall: exportMark(tool),
                 readOnly: tool.annotations?.readOnlyHint === true,
                 mayWrite: tool.annotations?.readOnlyHint === false
                     || tool.annotations?.destructiveHint === true,
@@ -371,6 +399,13 @@ export class ToolRegistry {
                     // the SQL that ran, after the host's rewriter filled it in (glen#668)
                     sqlQuery: sqlArg(finalArgs, true)?.sql ?? null,
                 };
+                // What the export needs to write the call as code (glen-harness#22):
+                // the arguments as sent, and whether the server took a token, never the token.
+                if (tool.exportCall) {
+                    result.exportCall = tool.exportCall;
+                    if (finalArgs !== args) result.sentArgs = finalArgs;
+                    if (tool.mcpClient.headers?.Authorization) result.auth = true;
+                }
             }
         } catch (error) {
             console.error(`[Tools] Error executing ${name}:`, error);

@@ -19,6 +19,10 @@ import {
     resolveExportConfig,
 } from './export-config.js';
 import { scrubCredentials, REDACTED_KEYS, renderMarkdown, escapeHtmlText } from './markdown.js';
+import {
+    isCallStep, isFailedCall, isRunningCall, foldCalls, callArtifacts,
+    callHelper, wrapCall, showCall, wrapArtifact,
+} from './export-calls.js';
 
 // Moved to export-config.js and markdown.js; re-exported so importers of this
 // module keep resolving them here.
@@ -114,9 +118,12 @@ function pyString(sql) {
  *
  * @param {string} lang - 'sql' | 'r' | 'python'
  * @param {string} [endpoint]
+ * @param {boolean} [calls] - the session has tool calls written as code, which
+ *   need the `mcp_call` function (export-calls.js)
  * @returns {string}
  */
-export function buildSetupSnippet(lang, endpoint = PUBLIC_S3_ENDPOINT) {
+export function buildSetupSnippet(lang, endpoint = PUBLIC_S3_ENDPOINT, calls = false) {
+    if (calls && callHelper(lang)) return `${buildSetupSnippet(lang, endpoint)}\n\n${callHelper(lang)}`;
     const host = normalizeS3Host(endpoint);
     const secret =
         `CREATE OR REPLACE SECRET public_s3 (TYPE s3, PROVIDER config, KEY_ID '', SECRET '', ` +
@@ -446,7 +453,8 @@ export function isFailedStep(step) {
 /**
  * Where a step goes in the report body.
  *
- *   'chunk'    — carried SQL, or drew a chart: a chunk, with its output
+ *   'chunk'    — carried SQL, drew a chart, or is a call its server marks for
+ *                the export (glen-harness#22): a chunk, with its output
  *   'map'      — a map action: its effect is the map, so a one-line note
  *   'consult'  — a lookup: named in the section's "Consulted" line
  *   'failed'   — counted, and left to the session log
@@ -455,8 +463,8 @@ export function isFailedStep(step) {
  * @returns {'chunk'|'map'|'consult'|'failed'}
  */
 export function classifyStep(step) {
-    if (isFailedStep(step)) return 'failed';
-    if (stepSql(step) || step.name === 'render_chart') return 'chunk';
+    if (isFailedStep(step) || isFailedCall(step)) return 'failed';
+    if (isCallStep(step) || stepSql(step) || step.name === 'render_chart') return 'chunk';
     if (CONSULT_TOOLS.has(step.name) || step.source === 'remote') return 'consult';
     return 'map';
 }
@@ -610,18 +618,38 @@ function chartOutputHtml(step, figures) {
 }
 
 /** One code variant per language, only the chosen one visible. */
-function codeVariantsHtml(sql) {
+function codeVariantsHtml(codeFor) {
     return '<div class="code-variants">' + CODE_LANGUAGES.map(l =>
         `<pre translate="no" class="code-variant" data-lang="${l.id}"><code translate="no" class="language-${l.id}">` +
-        `${escapeHtmlText(scrubCredentials(wrapQuery(sql, l.id)))}</code></pre>`
+        `${escapeHtmlText(codeFor(l.id))}</code></pre>`
     ).join('') + '</div>';
+}
+
+const CALL_QUOTE = { r: rRawString, python: pyString };
+
+/** A tool call as code, its result, and a chunk for each parquet file it made. */
+function callChunkHtml(step) {
+    const name = escapeHtmlText(step.name);
+    const object = (() => { try { return JSON.stringify(JSON.parse(step.result), null, 2); } catch { return String(step.result ?? ''); } })();
+    const running = isRunningCall(step)
+        ? '<p class="chunk-effect">→ Still running when this was exported. The code above waits for its result.</p>' : '';
+    const call = `<div class="chunk" data-tool="${name}">
+<details class="chunk-code"><summary>Code <span class="chunk-tool">${name}</span></summary>${codeVariantsHtml(l => wrapCall(step, l, CALL_QUOTE))}</details>
+<pre translate="no" class="chunk-output"><code translate="no">${escapeHtmlText(scrubCredentials(object))}</code></pre>
+${running}</div>`;
+    const files = callArtifacts(step).map(a => `<div class="chunk" data-tool="${name}">
+<details class="chunk-code"><summary>Code <span class="chunk-tool">${escapeHtmlText(a.key)}</span></summary>${codeVariantsHtml(l => wrapArtifact(a, l))}</details>
+<p class="chunk-effect">→ Added by the export, not run in the app: reads a file that <code translate="no">${name}</code> made.</p>
+</div>`);
+    return [call, ...files].join('\n');
 }
 
 /** A folded code chunk, with its output beneath it. */
 function chunkHtml(step, renderMd, figures) {
+    if (isCallStep(step)) return callChunkHtml(step);
     const sql = stepSql(step);
     const code = sql
-        ? `<details class="chunk-code"><summary>Code <span class="chunk-tool">${escapeHtmlText(step.name)}</span></summary>${codeVariantsHtml(sql)}</details>`
+        ? `<details class="chunk-code"><summary>Code <span class="chunk-tool">${escapeHtmlText(step.name)}</span></summary>${codeVariantsHtml(l => scrubCredentials(wrapQuery(sql, l)))}</details>`
         : '';
     return `<div class="chunk" data-tool="${escapeHtmlText(step.name)}">
 ${code}
@@ -703,7 +731,8 @@ function sectionHtml(turn, i, renderMd, multiModel, figures) {
 
     const meta = [];
     if (multiModel && turn.model?.id) meta.push(modelName(turn.model));
-    if (steps.length) meta.push(`${steps.length} tool call${steps.length === 1 ? '' : 's'}`);
+    const made = turn.stepCount ?? steps.length;
+    if (made) meta.push(`${made} tool call${made === 1 ? '' : 's'}`);
     if (failed) meta.push(`${failed} failed or retried, omitted here — see the <a href="#session-log-${i + 1}">session log</a>`);
 
     // Errors stay with their question; system chatter (retries) is left to
@@ -974,18 +1003,46 @@ const QUERY_EFFECT = {
  * succeeded under it, numbered across the whole session so every result keeps
  * its own variable. Failed attempts and lookups stay in the report's log.
  *
+ * A tool call written as code counts as one, with its `call` step in place of
+ * `sql`, and so does each parquet file it made, with its `artifact` and the
+ * number of the call it came `from` (export-calls.js).
+ *
  * @param {{turns: object[]}} record
- * @returns {{prompt: string, answer: string|null, queries: {sql: string, tool: string, n: number}[]}[]}
+ * @returns {{prompt: string, answer: string|null, queries: {sql?: string, call?: object, artifact?: object, from?: number, tool: string, n: number}[]}[]}
  */
 export function sessionQueries(record) {
     let n = 0;
-    return (record?.turns || []).filter(t => t.prompt != null).map(t => ({
+    return foldCalls(record?.turns).filter(t => t.prompt != null).map(t => ({
         prompt: scrubCredentials(String(t.prompt)),
         answer: t.answer ? scrubCredentials(t.answer) : null,
         queries: (t.steps || [])
-            .filter(s => classifyStep(s) === 'chunk' && stepSql(s))
-            .map(s => ({ sql: scrubCredentials(stepSql(s)), tool: s.name, n: ++n })),
+            .filter(s => classifyStep(s) === 'chunk' && (isCallStep(s) || stepSql(s)))
+            .flatMap(s => {
+                if (!isCallStep(s)) return [{ sql: scrubCredentials(stepSql(s)), tool: s.name, n: ++n }];
+                const from = ++n;
+                return [{ call: s, tool: s.name, n: from },
+                    ...callArtifacts(s).map(artifact => ({ artifact, from, tool: s.name, n: ++n }))];
+            }),
     }));
+}
+
+/** Whether any of a session's turns has a tool call written as code. */
+const hasCalls = (sections) => sections.some(t => t.queries.some(x => x.call));
+
+/** What to say over one of {@link sessionQueries}' entries, or ''. */
+function queryNote(x) {
+    return x.artifact ? `Added by the export, not run in the app: reads a file that ${oneLine(x.tool)} made.`
+        : x.call ? '' : QUERY_EFFECT[x.tool] || '';
+}
+
+/** One of {@link sessionQueries}' entries as code, and the line that shows its result. */
+function queryCode(x, lang) {
+    if (x.call) return { code: wrapCall(x.call, lang, CALL_QUOTE, `res${x.n}`), show: showCall(`res${x.n}`, lang), prints: true };
+    const name = `df${x.n}`;
+    return {
+        code: x.artifact ? wrapArtifact(x.artifact, lang, name, `res${x.from}`) : wrapQuery(x.sql, lang, name),
+        show: showResult(name, lang),
+    };
 }
 
 /** A single line, safe inside a `#` comment or a markdown heading. */
@@ -1062,18 +1119,19 @@ export function buildScript(record, lang, opts = {}) {
     plainDisclosure(record, opts).forEach(comment);
     if (lang === 'r') comment('Needs R >= 4.0 for the raw strings around each query.');
     out.push('');
-    out.push(buildSetupSnippet(lang, opts.s3Endpoint));
+    const sections = sessionQueries(record);
+    out.push(buildSetupSnippet(lang, opts.s3Endpoint, hasCalls(sections)));
 
-    for (const [i, t] of sessionQueries(record).entries()) {
+    for (const [i, t] of sections.entries()) {
         out.push('');
         const heading = `${i + 1}. ${oneLine(t.prompt)}`;
         out.push(lang === 'r' ? `# ---- ${heading} ----` : `# %% ${heading}`);
         if (!t.queries.length) comment('No queries ran for this question.');
         for (const q of t.queries) {
             out.push('');
-            if (QUERY_EFFECT[q.tool]) comment(QUERY_EFFECT[q.tool]);
-            out.push(wrapQuery(q.sql, lang, `df${q.n}`));
-            out.push(`print(${showResult(`df${q.n}`, lang)})`);
+            if (queryNote(q)) comment(queryNote(q));
+            const { code, show, prints } = queryCode(q, lang);
+            out.push(code, prints ? show : `print(${show})`);
         }
     }
     if (opts.datasets?.length) {
@@ -1098,6 +1156,7 @@ export function buildScript(record, lang, opts = {}) {
 export function buildQmd(record, opts = {}) {
     const chunk = (code, label) =>
         '```{r}\n' + (label ? `#| label: ${label}\n` : '') + code + '\n```';
+    const sections = sessionQueries(record);
     const out = [
         '---',
         // A JSON string is a valid YAML double-quoted scalar.
@@ -1109,14 +1168,15 @@ export function buildQmd(record, opts = {}) {
         plainDisclosure(record, opts, true).join(' '),
         ':::',
         '',
-        chunk(buildSetupSnippet('r', opts.s3Endpoint), 'setup'),
+        chunk(buildSetupSnippet('r', opts.s3Endpoint, hasCalls(sections)), 'setup'),
     ];
-    for (const [i, t] of sessionQueries(record).entries()) {
+    for (const [i, t] of sections.entries()) {
         out.push('', `## ${i + 1}. ${oneLine(t.prompt)}`);
         for (const q of t.queries) {
             out.push('');
-            if (QUERY_EFFECT[q.tool]) out.push(QUERY_EFFECT[q.tool], '');
-            out.push(chunk(`${wrapQuery(q.sql, 'r', `df${q.n}`)}\n${showResult(`df${q.n}`, 'r')}`));
+            if (queryNote(q)) out.push(queryNote(q), '');
+            const { code, show } = queryCode(q, 'r');
+            out.push(chunk(`${code}\n${show}`));
         }
         if (t.answer) out.push('', t.answer.trim());
     }
@@ -1143,12 +1203,14 @@ export function buildIpynb(record, opts = {}) {
     });
 
     md(`# ${oneLine(scriptTitle(record, opts))}\n\n> ${plainDisclosure(record, opts, true).join(' ')}`);
-    code(buildSetupSnippet('python', opts.s3Endpoint));
-    for (const [i, t] of sessionQueries(record).entries()) {
+    const sections = sessionQueries(record);
+    code(buildSetupSnippet('python', opts.s3Endpoint, hasCalls(sections)));
+    for (const [i, t] of sections.entries()) {
         md(`## ${i + 1}. ${oneLine(t.prompt)}`);
         for (const q of t.queries) {
-            if (QUERY_EFFECT[q.tool]) md(QUERY_EFFECT[q.tool]);
-            code(`${wrapQuery(q.sql, 'python', `df${q.n}`)}\ndf${q.n}`);
+            if (queryNote(q)) md(queryNote(q));
+            const { code: src, show } = queryCode(q, 'python');
+            code(`${src}\n${show}`);
         }
         if (t.answer) md(t.answer.trim());
     }
@@ -1259,9 +1321,10 @@ export function buildReportHtml(record, opts = {}) {
     const version = opts.version
         ? `GLEN <code translate="no">${escapeHtmlText(opts.version)}</code>` : 'a development build of GLEN';
 
+    const sections = sessionQueries({ turns });
     const setupChunks = CODE_LANGUAGES.map(l =>
         `<pre translate="no" class="code-variant" data-lang="${l.id}"><code translate="no" class="language-${l.id}">` +
-        `${escapeHtmlText(buildSetupSnippet(l.id, opts.s3Endpoint))}</code></pre>`
+        `${escapeHtmlText(buildSetupSnippet(l.id, opts.s3Endpoint, hasCalls(sections)))}</code></pre>`
     ).join('');
 
     const langButtons = CODE_LANGUAGES.map(l =>
@@ -1269,7 +1332,7 @@ export function buildReportHtml(record, opts = {}) {
     ).join('');
 
     // The downloads only earn their place when there is a query to run.
-    const hasQueries = sessionQueries({ turns }).some(t => t.queries.length);
+    const hasQueries = sections.some(t => t.queries.length);
     const sessionFiles = hasQueries ? buildSessionFiles({ turns }, {
         ...opts, appTitle, exportedAt, projectUrl,
     }) : [];
@@ -1343,7 +1406,7 @@ ${mapEmbed.headTags}
 </section>
 ${mapEmbed.body}
 <main class="report-body">
-${turns.map((t, i) => sectionHtml(t, i, renderMd, multiModel, opts.figures)).join('\n')}
+${foldCalls(turns).map((t, i) => sectionHtml(t, i, renderMd, multiModel, opts.figures)).join('\n')}
 </main>
 ${dataSourcesHtml(opts.datasets)}
 ${sessionLogHtml({ turns })}

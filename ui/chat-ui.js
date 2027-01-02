@@ -1549,6 +1549,10 @@ export class ChatUI {
                 ...(Number.isFinite(r.ms) ? { ms: r.ms } : {}),
                 ...(r.server ? { server: r.server } : {}),
                 ...(r.cached ? { cached: true } : {}),
+                // a call the export writes as code (glen-harness#22)
+                ...(r.exportCall ? { exportCall: r.exportCall } : {}),
+                ...(r.sentArgs ? { sentArgs: r.sentArgs } : {}),
+                ...(r.auth ? { auth: true } : {}),
             });
         });
         rec._calls.delete(iteration);

@@ -58,6 +58,7 @@ A replay of every logged response from 2026-06-14 to 2026-11-26 through these fu
 | `ui/markdown.js` | Model text to sanitized HTML, and the credential scrub that runs first. Code blocks and inline code are marked `translate="no"`, as are the SQL, arguments and results the chat and the export show, so browser page translation leaves them as written ([#48](https://github.com/SchmidtDSE/glen-harness/issues/48)). |
 | `ui/export-config.js` | `resolveExportConfig`: whether the export button appears, and its settings. |
 | `ui/export-report.js` | The session report that the export button downloads. `ChatUI` imports it with `import()` on the first export, so an app with the export turned off never loads it. |
+| `ui/export-calls.js` | Code in the report for marked MCP tool calls that carry no SQL. See [Tool calls in the export](#tool-calls-in-the-export). |
 | `ui/voice-input.js`, `ui/transcriber.js` | Voice input, loaded only when the config names a `transcription_model`. |
 | `ui/chat.css` | The chat's styles. |
 | `ui/chat-docked.css` | Styles for the chat in a page column (geo-agent's sidebar look), coloured by CSS tokens a host can override, such as `--control-bg`. |
@@ -77,6 +78,19 @@ ui.addElement(cardElement);   // show a table or chart a tool made
 ```
 
 `ChatUI` takes the same config as geo-agent (`llm_models` as set by `applyProxyModelList`, `welcome`, `auto_approve`, `export`, `links`, `transcription_model`) and the same optional map and chart arguments, which only the export uses. The export asks the chart renderer for each chart's figure (`exportFigure(id)`) and, if it has one, `exportQuery(id)`: for a chart that follows the host's settings, its SQL with the current values filled in and those settings as `{ label, value }` pairs, so the report's code and figure agree. A host can override `exportRow()` to put the export button in a row of its own, `footerLinks(links)` to add text links to the chat footer, as glen does for its data sources page, and `appVersion()` to name its own build in the export's "Generated with GLEN" line instead of the harness's tag. `exportSections()` gives sections of the host's own to put before the questions, such as a report on the place the reader chose: turns with `origin: 'app'`, each a heading (`prompt`), its queries as `steps` and, optionally, `intro` and `figure` HTML the host has escaped. The export says they are the app's, not the model's, and runs them into the scripts, notebooks and data sources like any question. `exportCss()` gives the styles for those figures. Export is offered before the first question when `hasExportSections()` is true; the host calls `refreshExport()` when that changes. A host with no chat builds the same document with `buildExport(record, host)` from `ui/export-report.js` and offers it with `downloadHtml(html, filename)`. `addResultAction(fn)` adds controls under tool results: `fn` gets each result as it is shown (`name`, `args`, `success`, `result`, `sqlQuery`, the SQL as it ran, after `registerRemote`'s `argsRewriter` filled it in) and returns an element, a list of them, or nothing; glen uses it for the buttons that download a query's rows. The controls also go under the turn's answer, where a visitor sees them without opening the steps: `fn` is called again for each of the turn's results, so it must return new elements each time, and with several sets each is labelled by its tool and place, such as "query 2". The user-provided key mode stores the key, endpoint and model id under geo-agent's `localStorage` names, and a visitor's MCP token beside them, so settings saved in one GLEN app work in the others on the same site.
+
+### Tool calls in the export
+
+The session export writes each SQL query as R and Python. A call to an MCP tool that carries no SQL is a lookup unless its server marks the tool, through `_meta` in the tool's listing ([#22](https://github.com/SchmidtDSE/glen-harness/issues/22)):
+
+```json
+"_meta": { "glen/export": { "call": true, "poll": {
+    "tool": "get_sdm_result", "id": "run_id", "args": { "wait_seconds": 60 } } } }
+```
+
+The export then gives R and Python that send the same call to the same server, a `curl` command in place of SQL, and code that reads each https `.parquet` file listed under `artifacts` in the result. `poll` is for a tool that may answer `{"status": "running"}`: the tool to ask for the result, the field of the answer that names the run, which is also that tool's argument, and any other arguments as single values. The call and its polls become one chunk with the final result, and the code waits in the same way.
+
+The code sends one `tools/call` POST with no session, so the server must be stateless and reachable over HTTP. Where the app sent the server a token, the code reads one from the `MCP_TOKEN` environment variable. The token itself is never recorded.
 
 ## Model list
 
