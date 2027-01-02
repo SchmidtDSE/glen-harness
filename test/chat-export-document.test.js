@@ -103,7 +103,7 @@ describe('exported document: code languages (#368)', () => {
         const variants = doc.querySelectorAll('main .chunk .code-variant');
         expect([...variants].map(v => v.dataset.lang)).toEqual(['sql', 'r', 'python']);
         expect(variants[0].textContent).toBe(SQL);
-        expect(variants[1].textContent).toContain('dbGetQuery(con, r"(');
+        expect(variants[1].textContent).toContain('run_query(r"(');
         expect(variants[2].textContent).toContain('con.sql(r"""');
         // The query text itself is identical in all three.
         for (const v of variants) expect(v.textContent).toContain(SQL);

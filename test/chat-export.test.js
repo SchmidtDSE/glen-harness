@@ -93,7 +93,7 @@ describe('wrapQuery (#368 §3)', () => {
 
     it('wraps for R without touching the query text', () => {
         const out = wrapQuery(SQL, 'r');
-        expect(out).toBe(`df <- dbGetQuery(con, r"(\n${SQL}\n)")`);
+        expect(out).toBe(`df <- run_query(r"(\n${SQL}\n)")`);
         expect(out).toContain(SQL);
     });
 
@@ -140,7 +140,7 @@ describe('wrapQuery (#368 §3)', () => {
     });
 
     it('trims trailing whitespace so the closing delimiter sits on its own line', () => {
-        expect(wrapQuery('SELECT 1   \n\n', 'r')).toBe('df <- dbGetQuery(con, r"(\nSELECT 1\n)")');
+        expect(wrapQuery('SELECT 1   \n\n', 'r')).toBe('df <- run_query(r"(\nSELECT 1\n)")');
     });
 
     it('treats an unknown language as SQL', () => {
@@ -161,9 +161,18 @@ describe('buildSetupSnippet (#368 §3)', () => {
     it('connects and configures in R', () => {
         const out = buildSetupSnippet('r');
         expect(out).toContain('library(duckdb)');
-        expect(out).toContain('con <- dbConnect(duckdb())');
+        expect(out).toContain('con <- dbConnect(duckdb(bigint = "integer64"))');
         expect(out).toContain('dbExecute(con, "INSTALL httpfs; LOAD httpfs; INSTALL h3 FROM community; LOAD h3;")');
         expect(out).toContain(`ENDPOINT '${PUBLIC_S3_ENDPOINT}'`);
+    });
+
+    it('reads R results through run_query, which keeps H3 ids exact and counts numeric', () => {
+        const out = buildSetupSnippet('r');
+        expect(out).toContain('install.packages(c("duckdb", "bit64"))');
+        expect(out).toContain('run_query <- function(sql) {');
+        expect(out).toContain('all(abs(x) <= 2^53, na.rm = TRUE)');
+        expect(out.indexOf('run_query <-')).toBeGreaterThan(out.indexOf('dbConnect('));
+        expect(buildSetupSnippet('python')).not.toContain('run_query');
     });
 
     it('connects and configures in Python', () => {
