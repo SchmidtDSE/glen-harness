@@ -251,8 +251,7 @@ export function showCall(name, lang) {
  */
 export function wrapArtifact(artifact, lang, name = 'df', res = 'res') {
     if (lang === 'r') {
-        return '# R rounds 64-bit integers such as H3 cell ids: CAST them to VARCHAR before joining on them.\n' +
-            `${name} <- dbGetQuery(con, paste0("SELECT * FROM read_parquet('", ${res}$artifacts[[${q(artifact.key)}]], "')"))`;
+        return `${name} <- run_query(paste0("SELECT * FROM read_parquet('", ${res}$artifacts[[${q(artifact.key)}]], "')"))`;
     }
     if (lang === 'python') return `${name} = con.read_parquet(${res}["artifacts"][${q(artifact.key)}]).df()`;
     return artifact.sql;

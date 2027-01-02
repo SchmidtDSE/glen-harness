@@ -116,6 +116,13 @@ function pyString(sql) {
  * {@link buildDuckdbSetupSql} for why the export configures the endpoint
  * rather than rewriting the URLs).
  *
+ * R's also has `run_query`. By default the duckdb package reads 64-bit
+ * integers as doubles. A rounded H3 cell id is not a valid cell, so it matches
+ * nothing outside R, and from resolution 13 different cells round to the same
+ * number. `bigint = "integer64"` keeps them exact but does the
+ * same to every count, and base R functions that drop the class, such as
+ * `sapply`, then give nonsense; so integers a double holds exactly go back.
+ *
  * @param {string} lang - 'sql' | 'r' | 'python'
  * @param {string} [endpoint]
  * @param {boolean} [calls] - the session has tool calls written as code, which
@@ -130,13 +137,22 @@ export function buildSetupSnippet(lang, endpoint = PUBLIC_S3_ENDPOINT, calls = f
         `ENDPOINT '${host}', URL_STYLE 'path', USE_SSL true);`;
 
     if (lang === 'r') {
-        return `# install.packages("duckdb")        # first time only
+        return `# install.packages(c("duckdb", "bit64"))        # first time only
 library(duckdb)
 
-con <- dbConnect(duckdb())
+con <- dbConnect(duckdb(bigint = "integer64"))
 # invisible() keeps dbExecute's row count from printing at the console
 invisible(dbExecute(con, "INSTALL httpfs; LOAD httpfs; INSTALL h3 FROM community; LOAD h3;"))
-invisible(dbExecute(con, "${secret}"))`;
+invisible(dbExecute(con, "${secret}"))
+
+# H3 cell ids are too large for R's ordinary numbers, which would round them,
+# so they stay integer64. Counts and other smaller integers become numeric.
+run_query <- function(sql) {
+  df <- dbGetQuery(con, sql)
+  small <- vapply(df, function(x) inherits(x, "integer64") && all(abs(x) <= 2^53, na.rm = TRUE), NA)
+  df[small] <- lapply(df[small], as.numeric)
+  df
+}`;
     }
 
     if (lang === 'python') {
@@ -154,7 +170,7 @@ con.execute("${secret}")`;
 /**
  * Wrap one query for a language, around byte-identical SQL. The wrapper is
  * presentation only: change the query text and the export stops being a
- * record of what ran.
+ * record of what ran. R's `run_query` is in the setup ({@link buildSetupSnippet}).
  *
  * @param {string} sql
  * @param {string} lang - 'sql' | 'r' | 'python'
@@ -163,7 +179,7 @@ con.execute("${secret}")`;
  */
 export function wrapQuery(sql, lang, name = 'df') {
     const body = String(sql ?? '').replace(/\s+$/, '');
-    if (lang === 'r') return `${name} <- dbGetQuery(con, ${rRawString(body)})`;
+    if (lang === 'r') return `${name} <- run_query(${rRawString(body)})`;
     if (lang === 'python') return `${name} = con.sql(${pyString(body)}).df()`;
     return body;
 }
